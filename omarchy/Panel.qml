@@ -9,6 +9,7 @@ import "Model.js" as Model
 import "I18n.js" as I18n
 import "Notice.js" as Notice
 import "Priority.js" as Priority
+import "AccountsHistory.js" as AccountsHistory
 
 // Native Omarchy Quattro popup. BarWidget.qml owns the bar slot and injects
 // its button as this panel's anchor; collection stays in the Rust binary.
@@ -212,6 +213,26 @@ Panel {
       hiddenMetrics,
       cursorPoolFlags(),
       antigravityPoolFlags()).sections) : []
+  readonly property string homeDir: Quickshell.env("HOME") || ""
+  property bool accountHistoryLoaded: false
+  property string pendingAntigravityCacheText: ""
+  property var accountHistoryState: AccountsHistory.emptyState()
+  property string selectedAccountTabId: ""
+  property bool editingAccountLabel: false
+  property string editingAccountDraft: ""
+  readonly property var antigravityAccountTabs: AccountsHistory.orderedAccounts(accountHistoryState)
+  readonly property var activeAccountTab: {
+    var tabs = antigravityAccountTabs
+    if (tabs.length === 0) return null
+    for (var i = 0; i < tabs.length; i++)
+      if (tabs[i].id === selectedAccountTabId) return tabs[i]
+    return tabs[0]
+  }
+  readonly property var displayedEntrySections: {
+    if (antigravityEntry && activeAccountTab && !activeAccountTab.isActive)
+      return AccountsHistory.buildSectionsForAccount(activeAccountTab, showAs, antigravityPoolFlags())
+    return entrySections
+  }
   readonly property var metricEntries: visibleEntries.map(function(item) {
     return {
       id: item.id,
@@ -284,6 +305,91 @@ Panel {
     if (severity === "mid") return hexYellow
     if (severity === "low") return hexGreen
     return ""
+  }
+
+  function loadAntigravityHistory(rawText) {
+    accountHistoryState = AccountsHistory.parseState(rawText)
+    accountHistoryLoaded = true
+    if (pendingAntigravityCacheText !== "") {
+      var cached = pendingAntigravityCacheText
+      pendingAntigravityCacheText = ""
+      syncActiveAntigravityCache(cached)
+    }
+  }
+
+  function saveAntigravityHistory() {
+    if (homeDir === "") return
+    antigravityHistoryFile.setText(AccountsHistory.serializeState(accountHistoryState))
+  }
+
+  function syncActiveAntigravityCache(rawText) {
+    if (!rawText || rawText === "") return
+    if (!accountHistoryLoaded) {
+      pendingAntigravityCacheText = rawText
+      return
+    }
+    var prevActive = accountHistoryState.activeId || ""
+    var result = AccountsHistory.mergeActiveSnapshot(accountHistoryState, rawText, new Date().toISOString())
+    if (result.changed) {
+      accountHistoryState = result.state
+      if (selectedAccountTabId === "" || selectedAccountTabId === prevActive)
+        selectedAccountTabId = accountHistoryState.activeId || ""
+      saveAntigravityHistory()
+    } else if (selectedAccountTabId === "" && accountHistoryState.activeId) {
+      selectedAccountTabId = accountHistoryState.activeId
+    }
+  }
+
+  function selectAccountTab(id) {
+    selectedAccountTabId = String(id || "")
+    editingAccountLabel = false
+    editingAccountDraft = ""
+  }
+
+  function startRenameAccount() {
+    if (!activeAccountTab) return
+    editingAccountDraft = activeAccountTab.label || AccountsHistory.shortAccountId(activeAccountTab.id)
+    editingAccountLabel = true
+  }
+
+  function commitRenameAccount() {
+    if (!activeAccountTab) {
+      editingAccountLabel = false
+      return
+    }
+    var result = AccountsHistory.renameAccount(accountHistoryState, activeAccountTab.id, editingAccountDraft)
+    editingAccountLabel = false
+    if (result.changed) {
+      accountHistoryState = result.state
+      saveAntigravityHistory()
+    }
+  }
+
+  function resetInactiveAccount(id) {
+    var result = AccountsHistory.resetAccountLimits(accountHistoryState, id, new Date().toISOString())
+    if (result.changed) {
+      accountHistoryState = result.state
+      saveAntigravityHistory()
+    }
+  }
+
+  FileView {
+    id: antigravityHistoryFile
+    path: root.homeDir !== "" ? root.homeDir + "/.cache/ai-usagebar/antigravity/accounts-history.json" : ""
+    printErrors: false
+    atomicWrites: true
+    onLoaded: root.loadAntigravityHistory(text())
+    onLoadFailed: root.loadAntigravityHistory("")
+  }
+
+  FileView {
+    id: antigravityCacheFile
+    path: root.homeDir !== "" ? root.homeDir + "/.cache/ai-usagebar/antigravity/usage.json" : ""
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.syncActiveAntigravityCache(text())
+    onFileChanged: reload()
+    onLoadFailed: {}
   }
 
   FileView {
@@ -1662,7 +1768,7 @@ Panel {
 
           Column {
             id: usageSection
-            visible: !root.settingsOpen && !root.priorityOpen && root.entrySections.length > 0
+            visible: !root.settingsOpen && !root.priorityOpen && (root.displayedEntrySections.length > 0 || (root.antigravityEntry && root.antigravityAccountTabs.length > 0))
             width: parent.width
             spacing: Style.space(8)
 
@@ -1677,8 +1783,148 @@ Panel {
               fontFamily: root.fontFamily
             }
 
+            Flow {
+              id: antigravityAccountTabRow
+              visible: root.antigravityEntry && root.antigravityAccountTabs.length > 0
+              width: parent.width
+              flow: Flow.LeftToRight
+              spacing: Style.space(6)
+
+              Repeater {
+                model: root.antigravityAccountTabs
+
+                delegate: Button {
+                  required property var modelData
+                  readonly property bool isCurrentTab: root.activeAccountTab !== null && root.activeAccountTab.id === modelData.id
+
+                  height: Style.spacing.controlHeight
+                  width: implicitWidth
+                  text: (modelData.isActive ? "● " : "")
+                    + AccountsHistory.shortTabLabel(modelData)
+                    + " · " + modelData.weeklyAvailable + "%"
+                  tooltipText: AccountsHistory.displayLabel(modelData)
+                    + " — " + modelData.weeklyAvailable + "% semanal disponível"
+                    + (modelData.isActive ? " (logada)" : " (deslogada)")
+                  selected: isCurrentTab
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.caption
+                  verticalPadding: Style.spacing.controlPaddingY
+                  onClicked: root.selectAccountTab(modelData.id)
+                }
+              }
+            }
+
+            Column {
+              id: antigravityAccountHeader
+              visible: root.antigravityEntry && root.activeAccountTab !== null
+              width: parent.width
+              spacing: Style.space(6)
+
+              Row {
+                visible: !root.editingAccountLabel
+                width: parent.width
+                spacing: Style.space(8)
+
+                Text {
+                  width: Math.max(0, parent.width - accountActionsRow.width - parent.spacing)
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: root.activeAccountTab
+                    ? ("Conta: " + AccountsHistory.displayLabel(root.activeAccountTab)
+                      + (root.activeAccountTab.isActive ? " (atual)" : " (deslogada)"))
+                    : ""
+                  textFormat: Text.PlainText
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: true
+                  elide: Text.ElideMiddle
+                }
+
+                Row {
+                  id: accountActionsRow
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(6)
+
+                  Button {
+                    height: Style.spacing.controlHeight - Style.space(4)
+                    text: "Renomear"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    verticalPadding: Style.space(2)
+                    onClicked: root.startRenameAccount()
+                  }
+
+                  Button {
+                    visible: root.activeAccountTab !== null && !root.activeAccountTab.isActive
+                    height: Style.spacing.controlHeight - Style.space(4)
+                    text: "Resetar limite"
+                    tooltipText: "Zera localmente os percentuais salvos desta conta (100% disponível) até o próximo login."
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    verticalPadding: Style.space(2)
+                    onClicked: if (root.activeAccountTab) root.resetInactiveAccount(root.activeAccountTab.id)
+                  }
+                }
+              }
+
+              Row {
+                visible: root.editingAccountLabel
+                width: parent.width
+                spacing: Style.space(6)
+
+                TextField {
+                  id: accountLabelField
+                  width: Math.max(0, parent.width - saveLabelBtn.width - cancelLabelBtn.width - parent.spacing * 2)
+                  height: Style.spacing.controlHeight
+                  text: root.editingAccountDraft
+                  placeholderText: "E-mail ou nome da conta"
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  onTextChanged: root.editingAccountDraft = text
+                  onAccepted: root.commitRenameAccount()
+                  Keys.onEscapePressed: {
+                    root.editingAccountLabel = false
+                    root.editingAccountDraft = ""
+                  }
+                }
+
+                Button {
+                  id: saveLabelBtn
+                  height: Style.spacing.controlHeight
+                  text: "Salvar"
+                  bordered: true
+                  selected: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.caption
+                  onClicked: root.commitRenameAccount()
+                }
+
+                Button {
+                  id: cancelLabelBtn
+                  height: Style.spacing.controlHeight
+                  text: "Cancelar"
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.caption
+                  onClicked: {
+                    root.editingAccountLabel = false
+                    root.editingAccountDraft = ""
+                  }
+                }
+              }
+            }
+
             Repeater {
-              model: root.entrySections
+              model: root.displayedEntrySections
 
               Column {
                 required property var modelData

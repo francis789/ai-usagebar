@@ -1,0 +1,319 @@
+.pragma library
+
+var SESSION_WINDOW_SECS = 18000
+var WEEKLY_WINDOW_SECS = 604800
+
+function clampPercent(value) {
+  var num = Number(value)
+  if (!isFinite(num)) return 0
+  return Math.max(0, Math.min(100, Math.round(num)))
+}
+
+function severityForPercent(usedPct) {
+  var pct = clampPercent(usedPct)
+  if (pct >= 90) return "critical"
+  if (pct >= 75) return "high"
+  if (pct >= 50) return "mid"
+  return "low"
+}
+
+function emptyState() {
+  return {
+    version: 1,
+    activeId: "",
+    accounts: {}
+  }
+}
+
+function parseState(rawText) {
+  var base = emptyState()
+  if (!rawText || typeof rawText !== "string") return base
+  try {
+    var parsed = JSON.parse(rawText)
+    if (!parsed || typeof parsed !== "object") return base
+    if (typeof parsed.activeId === "string") base.activeId = parsed.activeId
+    if (parsed.accounts && typeof parsed.accounts === "object" && !Array.isArray(parsed.accounts)) {
+      base.accounts = parsed.accounts
+    }
+    return base
+  } catch (e) {
+    return base
+  }
+}
+
+function serializeState(state) {
+  return JSON.stringify(state || emptyState(), null, 2) + "\n"
+}
+
+function shortAccountId(id) {
+  var text = String(id || "").trim()
+  if (text.indexOf("acct:") === 0) text = text.slice(5)
+  if (text.length > 8) return text.slice(0, 8)
+  return text || "conta"
+}
+
+function displayLabel(record) {
+  if (!record) return "conta"
+  var label = typeof record.label === "string" ? record.label.trim() : ""
+  if (label !== "") return label
+  return shortAccountId(record.id)
+}
+
+function shortTabLabel(record) {
+  if (!record) return "conta"
+  var label = typeof record.label === "string" ? record.label.trim() : ""
+  if (label !== "") {
+    var at = label.indexOf("@")
+    if (at > 0 && label.length > 14) return label.slice(0, at)
+    return label.length > 14 ? label.slice(0, 14) : label
+  }
+  return shortAccountId(record.id)
+}
+
+function weeklyAvailable(record) {
+  if (!record) return 0
+  return clampPercent(100 - clampPercent(record.weekly_pct))
+}
+
+function sessionAvailable(record) {
+  if (!record) return 0
+  return clampPercent(100 - clampPercent(record.session_pct))
+}
+
+function cloneAccounts(map) {
+  var out = {}
+  if (!map || typeof map !== "object") return out
+  var keys = Object.keys(map)
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i]
+    var v = map[k]
+    if (!v || typeof v !== "object") continue
+    out[k] = {
+      id: typeof v.id === "string" && v.id !== "" ? v.id : k,
+      label: typeof v.label === "string" ? v.label : "",
+      plan: typeof v.plan === "string" ? v.plan : "Antigravity",
+      session_pct: clampPercent(v.session_pct),
+      session_reset: v.session_reset || null,
+      weekly_pct: clampPercent(v.weekly_pct),
+      weekly_reset: v.weekly_reset || null,
+      tp_session_pct: clampPercent(v.tp_session_pct),
+      tp_session_reset: v.tp_session_reset || null,
+      tp_weekly_pct: clampPercent(v.tp_weekly_pct),
+      tp_weekly_reset: v.tp_weekly_reset || null,
+      resetLocal: v.resetLocal === true,
+      updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : ""
+    }
+  }
+  return out
+}
+
+function mergeActiveSnapshot(state, cacheRawText, nowIso) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  if (!cacheRawText || typeof cacheRawText !== "string") return { state: current, changed: false }
+  var cache = null
+  try {
+    cache = JSON.parse(cacheRawText)
+  } catch (e) {
+    return { state: current, changed: false }
+  }
+  if (!cache || typeof cache !== "object") return { state: current, changed: false }
+  var id = typeof cache.account === "string" ? cache.account.trim() : ""
+  if (id === "") return { state: current, changed: false }
+
+  var accounts = cloneAccounts(current.accounts)
+  var prev = accounts[id] || null
+  var next = {
+    id: id,
+    label: prev ? prev.label : "",
+    plan: typeof cache.plan === "string" && cache.plan !== "" ? cache.plan : (prev ? prev.plan : "Antigravity"),
+    session_pct: clampPercent(cache.session_pct),
+    session_reset: cache.session_reset || null,
+    weekly_pct: clampPercent(cache.weekly_pct),
+    weekly_reset: cache.weekly_reset || null,
+    tp_session_pct: clampPercent(cache.tp_session_pct),
+    tp_session_reset: cache.tp_session_reset || null,
+    tp_weekly_pct: clampPercent(cache.tp_weekly_pct),
+    tp_weekly_reset: cache.tp_weekly_reset || null,
+    resetLocal: false,
+    updatedAt: typeof nowIso === "string" ? nowIso : (prev ? prev.updatedAt : "")
+  }
+
+  var changed = current.activeId !== id
+    || !prev
+    || prev.session_pct !== next.session_pct
+    || prev.session_reset !== next.session_reset
+    || prev.weekly_pct !== next.weekly_pct
+    || prev.weekly_reset !== next.weekly_reset
+    || prev.tp_session_pct !== next.tp_session_pct
+    || prev.tp_session_reset !== next.tp_session_reset
+    || prev.tp_weekly_pct !== next.tp_weekly_pct
+    || prev.tp_weekly_reset !== next.tp_weekly_reset
+    || prev.resetLocal !== false
+
+  accounts[id] = next
+  return {
+    state: {
+      version: 1,
+      activeId: id,
+      accounts: accounts
+    },
+    changed: changed
+  }
+}
+
+function renameAccount(state, accountId, newLabel) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var id = String(accountId || "").trim()
+  if (id === "") return { state: current, changed: false }
+  var accounts = cloneAccounts(current.accounts)
+  if (!accounts[id]) return { state: current, changed: false }
+  var cleaned = String(newLabel || "").trim().slice(0, 120)
+  if (accounts[id].label === cleaned) return { state: current, changed: false }
+  accounts[id].label = cleaned
+  return {
+    state: {
+      version: 1,
+      activeId: current.activeId || "",
+      accounts: accounts
+    },
+    changed: true
+  }
+}
+
+function resetAccountLimits(state, accountId, nowIso) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var id = String(accountId || "").trim()
+  if (id === "" || id === current.activeId) return { state: current, changed: false }
+  var accounts = cloneAccounts(current.accounts)
+  if (!accounts[id]) return { state: current, changed: false }
+  accounts[id].session_pct = 0
+  accounts[id].session_reset = null
+  accounts[id].weekly_pct = 0
+  accounts[id].weekly_reset = null
+  accounts[id].tp_session_pct = 0
+  accounts[id].tp_session_reset = null
+  accounts[id].tp_weekly_pct = 0
+  accounts[id].tp_weekly_reset = null
+  accounts[id].resetLocal = true
+  accounts[id].updatedAt = typeof nowIso === "string" ? nowIso : accounts[id].updatedAt
+  return {
+    state: {
+      version: 1,
+      activeId: current.activeId || "",
+      accounts: accounts
+    },
+    changed: true
+  }
+}
+
+function parseResetMs(value) {
+  if (!value || typeof value !== "string") return Number.POSITIVE_INFINITY
+  var ms = Date.parse(value)
+  return isFinite(ms) ? ms : Number.POSITIVE_INFINITY
+}
+
+function orderedAccounts(state) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var activeId = typeof current.activeId === "string" ? current.activeId : ""
+  var map = current.accounts && typeof current.accounts === "object" ? current.accounts : {}
+  var keys = Object.keys(map)
+  var active = null
+  var others = []
+
+  for (var i = 0; i < keys.length; i++) {
+    var id = keys[i]
+    var rec = map[id]
+    if (!rec || typeof rec !== "object") continue
+    var item = {
+      id: typeof rec.id === "string" && rec.id !== "" ? rec.id : id,
+      label: typeof rec.label === "string" ? rec.label : "",
+      plan: typeof rec.plan === "string" ? rec.plan : "Antigravity",
+      session_pct: clampPercent(rec.session_pct),
+      session_reset: rec.session_reset || null,
+      weekly_pct: clampPercent(rec.weekly_pct),
+      weekly_reset: rec.weekly_reset || null,
+      tp_session_pct: clampPercent(rec.tp_session_pct),
+      tp_session_reset: rec.tp_session_reset || null,
+      tp_weekly_pct: clampPercent(rec.tp_weekly_pct),
+      tp_weekly_reset: rec.tp_weekly_reset || null,
+      resetLocal: rec.resetLocal === true,
+      updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : "",
+      isActive: id === activeId,
+      weeklyAvailable: weeklyAvailable(rec),
+      sessionAvailable: sessionAvailable(rec),
+      combinedAvailable: weeklyAvailable(rec) + sessionAvailable(rec),
+      resetMs: parseResetMs(rec.weekly_reset)
+    }
+    if (item.isActive) active = item
+    else others.push(item)
+  }
+
+  others.sort(function(a, b) {
+    var aHasWeekly = a.weeklyAvailable > 1
+    var bHasWeekly = b.weeklyAvailable > 1
+    if (aHasWeekly !== bHasWeekly) return aHasWeekly ? -1 : 1
+    if (aHasWeekly && bHasWeekly) {
+      if (a.resetMs !== b.resetMs) return a.resetMs < b.resetMs ? -1 : 1
+    }
+    if (a.combinedAvailable !== b.combinedAvailable) return b.combinedAvailable - a.combinedAvailable
+    return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)
+  })
+
+  var result = []
+  if (active) result.push(active)
+  for (var j = 0; j < others.length; j++) result.push(others[j])
+  return result
+}
+
+function metricValueText(usedPct, showAs) {
+  var used = clampPercent(usedPct)
+  if (showAs === "left") return String(clampPercent(100 - used)) + "%"
+  return String(used) + "%"
+}
+
+function buildSectionsForAccount(record, showAs, antigravityFlags) {
+  if (!record) return []
+  var showGemini = !antigravityFlags || antigravityFlags.gemini !== false
+  var showTp = !antigravityFlags || antigravityFlags.third_party !== false
+  var rows = []
+
+  function pushMetric(label, usedPct, resetAt, windowSecs) {
+    var used = clampPercent(usedPct)
+    rows.push({
+      type: "metric",
+      label: label,
+      value: metricValueText(used, showAs),
+      percent: used,
+      reset_at: record.resetLocal ? null : (resetAt || null),
+      detail: record.resetLocal ? "Resetado localmente" : "",
+      severity: severityForPercent(used),
+      window_secs: windowSecs,
+      headline: "percent"
+    })
+  }
+
+  if (showGemini || showTp) {
+    rows.push({ type: "spacer" })
+    rows.push({ type: "text", label: "Session", value: "" })
+    if (showGemini) {
+      rows.push({ type: "spacer" })
+      pushMetric("Gemini", record.session_pct, record.session_reset, SESSION_WINDOW_SECS)
+    }
+    if (showTp) {
+      rows.push({ type: "spacer" })
+      pushMetric("Third-party models", record.tp_session_pct, record.tp_session_reset, SESSION_WINDOW_SECS)
+    }
+
+    rows.push({ type: "spacer" })
+    rows.push({ type: "text", label: "Weekly", value: "" })
+    if (showGemini) {
+      rows.push({ type: "spacer" })
+      pushMetric("Gemini", record.weekly_pct, record.weekly_reset, WEEKLY_WINDOW_SECS)
+    }
+    if (showTp) {
+      rows.push({ type: "spacer" })
+      pushMetric("Third-party models", record.tp_weekly_pct, record.tp_weekly_reset, WEEKLY_WINDOW_SECS)
+    }
+  }
+  return rows
+}
