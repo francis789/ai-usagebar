@@ -616,7 +616,8 @@ Column {
           { value: "auto", label: root.tr("bar_window.auto") },
           { value: "session", label: root.tr("bar_window.session") },
           { value: "weekly", label: root.tr("bar_window.weekly") },
-          { value: "monthly", label: root.tr("bar_window.monthly") }
+          { value: "monthly", label: root.tr("bar_window.monthly") },
+          { value: "both", label: root.tr("bar_window.both") }
         ]
         foreground: root.foreground
         fontFamily: root.fontFamily

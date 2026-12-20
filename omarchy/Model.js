@@ -772,6 +772,7 @@ function normalizeBarWindow(value) {
   if (text === "weekly" || text === "week" || text === "7d" || text === "7-day"
       || text === "weekly-7d") return "weekly"
   if (text === "monthly" || text === "month" || text === "30d" || text === "monthly-cycle") return "monthly"
+  if (text === "both" || text === "session+weekly" || text === "5h+weekly" || text === "5h-weekly") return "both"
   return "auto"
 }
 
@@ -836,7 +837,7 @@ function selectMetric(entry, barWindow) {
   if (metrics.length === 0) metrics = grouped
   if (metrics.length === 0) return null
   var want = normalizeBarWindow(barWindow)
-  if (want === "auto") return maxPercent(metrics)
+  if (want === "auto" || want === "both") return maxPercent(metrics)
   var candidates = []
   for (var j = 0; j < metrics.length; j++) {
     if (metricMatchesWindow(metrics[j], want)) candidates.push(metrics[j])
@@ -1578,19 +1579,47 @@ function antigravityDualHeadline(entry, flags, showAs, barWindow) {
     { id: "gemini", label: "Gemini" },
     { id: "third_party", label: ANTIGRAVITY_THIRD_PARTY_LABEL }
   ]
+  var want = normalizeBarWindow(barWindow)
   var parts = []
-  for (var i = 0; i < definitions.length; i++) {
-    var definition = definitions[i]
-    if (!show[definition.id]) continue
-    var worst = worstAntigravityPoolMetric(sections, definition.id, barWindow)
-    if (!worst) continue
-    parts.push({
-      text: percentText(worst.percent, showAs),
-      line: definition.label + " · " + percentText(worst.percent, showAs),
-      percent: worst.percent,
-      severity: worst.severity,
-      pool: definition.id
-    })
+  if (want === "both") {
+    for (var bi = 0; bi < definitions.length; bi++) {
+      var bdef = definitions[bi]
+      if (!show[bdef.id]) continue
+      var sessionMetric = worstAntigravityPoolMetric(sections, bdef.id, "session")
+      var weeklyMetric = worstAntigravityPoolMetric(sections, bdef.id, "weekly")
+      if (sessionMetric) {
+        parts.push({
+          text: percentText(sessionMetric.percent, showAs),
+          line: bdef.label + " · 5h · " + percentText(sessionMetric.percent, showAs),
+          percent: sessionMetric.percent,
+          severity: sessionMetric.severity,
+          pool: bdef.id
+        })
+      }
+      if (weeklyMetric && weeklyMetric !== sessionMetric) {
+        parts.push({
+          text: percentText(weeklyMetric.percent, showAs),
+          line: bdef.label + " · 7d · " + percentText(weeklyMetric.percent, showAs),
+          percent: weeklyMetric.percent,
+          severity: weeklyMetric.severity,
+          pool: bdef.id
+        })
+      }
+    }
+  } else {
+    for (var i = 0; i < definitions.length; i++) {
+      var definition = definitions[i]
+      if (!show[definition.id]) continue
+      var worst = worstAntigravityPoolMetric(sections, definition.id, barWindow)
+      if (!worst) continue
+      parts.push({
+        text: percentText(worst.percent, showAs),
+        line: definition.label + " · " + percentText(worst.percent, showAs),
+        percent: worst.percent,
+        severity: worst.severity,
+        pool: definition.id
+      })
+    }
   }
   if (parts.length === 0) return null
   var worse = parts[0]
@@ -1641,6 +1670,29 @@ function headline(entry, barWindow, showAs) {
   if (dual) return dual
   var antigravity = antigravityDualHeadline(entry, undefined, showAs, barWindow)
   if (antigravity) return antigravity
+  if (normalizeBarWindow(barWindow) === "both") {
+    var sessionBest = selectMetric(entry, "session")
+    var weeklyBest = selectMetric(entry, "weekly")
+    if (sessionBest && weeklyBest && sessionBest !== weeklyBest
+        && metricMatchesWindow(sessionBest, "session")
+        && metricMatchesWindow(weeklyBest, "weekly")) {
+      var sText = percentText(sessionBest.percent, showAs)
+      var wText = percentText(weeklyBest.percent, showAs)
+      var top = weeklyBest.percent > sessionBest.percent ? weeklyBest : sessionBest
+      return {
+        text: sText + " · " + wText,
+        tooltip: "5h · " + sText + "\n7d · " + wText,
+        segments: [
+          { text: sText, severity: sessionBest.severity },
+          { text: " · ", severity: "" },
+          { text: wText, severity: weeklyBest.severity }
+        ],
+        percent: top.percent,
+        severity: top.severity,
+        label: "5h · 7d"
+      }
+    }
+  }
   var best = selectMetric(entry, barWindow)
   if (best) {
     // The metric names which of its two numbers goes on the bar; the other one

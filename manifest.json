@@ -150,7 +150,8 @@
           "auto",
           "session",
           "weekly",
-          "monthly"
+          "monthly",
+          "both"
         ],
         "defaultValue": "auto"
       },
