@@ -1922,8 +1922,8 @@ Panel {
                     height: Style.spacing.controlHeight - Style.space(4)
                     text: root.activeAccountTab
                       ? (root.activeAccountTab.accountTypeInfo || AccountsHistory.accountTypeInfo(root.activeAccountTab)).label
-                      : "Grátis"
-                    tooltipText: "Clique para alternar o tipo da conta (Grátis / Pro / Ultra)."
+                      : "Free"
+                    tooltipText: "Clique para alternar o tipo da conta (Free / Pro / Ultra)."
                     bordered: true
                     foreground: root.activeAccountTab
                       ? root.accountTypeBadgeColor(root.activeAccountTab.accountTypeInfo || AccountsHistory.accountTypeInfo(root.activeAccountTab))

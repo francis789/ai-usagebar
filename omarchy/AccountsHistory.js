@@ -86,7 +86,7 @@ function accountTypeLabel(key) {
   if (key === "plus") return "Plus"
   if (key === "team") return "Team"
   if (key === "enterprise") return "Enterprise"
-  return "Grátis"
+  return "Free"
 }
 
 function normalizeAccountType(raw) {
@@ -100,14 +100,14 @@ function normalizeAccountType(raw) {
   if (lower.indexOf("team") !== -1) return { key: "team", label: "Team" }
   if (lower.indexOf("plus") !== -1) return { key: "plus", label: "Plus" }
   if (lower.indexOf("free") !== -1 || lower.indexOf("grát") !== -1 || lower.indexOf("gratis") !== -1) {
-    return { key: "free", label: "Grátis" }
+    return { key: "free", label: "Free" }
   }
   var shortLabel = text.length > 12 ? text.slice(0, 12) : text
   return { key: "custom", label: shortLabel }
 }
 
 function accountTypeInfo(record) {
-  if (!record) return { key: "free", label: "Grátis", isPaid: false }
+  if (!record) return { key: "free", label: "Free", isPaid: false }
   var explicit = normalizeAccountType(record.accountType)
   if (explicit.key !== "") {
     return {
@@ -124,7 +124,7 @@ function accountTypeInfo(record) {
       isPaid: fromPlan.key !== "free"
     }
   }
-  return { key: "free", label: "Grátis", isPaid: false }
+  return { key: "free", label: "Free", isPaid: false }
 }
 
 function nextAccountType(record) {
