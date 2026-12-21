@@ -365,6 +365,24 @@ Panel {
     }
   }
 
+  function accountTypeBadgeColor(typeInfo) {
+    if (!typeInfo || !typeInfo.isPaid) return dim
+    if (typeInfo.key === "ultra") return themeYellow
+    if (typeInfo.key === "pro") return Commons.Color.accent
+    if (typeInfo.key === "enterprise") return themeOrange
+    return themeGreen
+  }
+
+  function cycleAccountType(id) {
+    if (!activeAccountTab || activeAccountTab.id !== id) return
+    var nextType = AccountsHistory.nextAccountType(activeAccountTab)
+    var result = AccountsHistory.setAccountType(accountHistoryState, id, nextType)
+    if (result.changed) {
+      accountHistoryState = result.state
+      saveAntigravityHistory()
+    }
+  }
+
   function resetInactiveAccount(id) {
     var result = AccountsHistory.resetAccountLimits(accountHistoryState, id, new Date().toISOString())
     if (result.changed) {
@@ -1794,15 +1812,21 @@ Panel {
                 model: root.antigravityAccountTabs
 
                 delegate: Button {
+                  id: accountTabBtn
                   required property var modelData
                   readonly property bool isCurrentTab: root.activeAccountTab !== null && root.activeAccountTab.id === modelData.id
+                  readonly property var typeInfo: modelData.accountTypeInfo || AccountsHistory.accountTypeInfo(modelData)
+                  readonly property color badgeColor: root.accountTypeBadgeColor(typeInfo)
 
                   height: Style.spacing.controlHeight
+                  implicitWidth: accountTabRowContent.implicitWidth + Style.spacing.controlPaddingX * 2
                   width: implicitWidth
-                  text: (modelData.isActive ? "● " : "")
-                    + AccountsHistory.shortTabLabel(modelData)
-                    + " · " + modelData.weeklyAvailable + "%"
+                  text: ""
+                  Accessible.name: AccountsHistory.displayLabel(modelData)
+                    + " " + typeInfo.label
+                    + " " + modelData.weeklyAvailable + "%"
                   tooltipText: AccountsHistory.displayLabel(modelData)
+                    + " [" + typeInfo.label + "]"
                     + " — " + modelData.weeklyAvailable + "% semanal disponível"
                     + (modelData.isActive ? " (logada)" : " (deslogada)")
                   selected: isCurrentTab
@@ -1812,6 +1836,53 @@ Panel {
                   fontSize: Style.font.caption
                   verticalPadding: Style.spacing.controlPaddingY
                   onClicked: root.selectAccountTab(modelData.id)
+
+                  Row {
+                    id: accountTabRowContent
+                    anchors.centerIn: parent
+                    spacing: Style.space(6)
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: (accountTabBtn.modelData.isActive ? "● " : "")
+                        + AccountsHistory.shortTabLabel(accountTabBtn.modelData)
+                        + " · " + accountTabBtn.modelData.weeklyAvailable + "%"
+                      color: accountTabBtn.selected
+                        ? Style.selectedStateColor(root.foreground, Commons.Color.accent)
+                        : root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: accountTabBtn.selected
+                    }
+
+                    BorderSurface {
+                      anchors.verticalCenter: parent.verticalCenter
+                      implicitWidth: accountTypeBadgeText.implicitWidth + Style.space(8)
+                      implicitHeight: accountTypeBadgeText.implicitHeight + Style.space(2)
+                      radius: Style.space(4)
+                      color: accountTabBtn.typeInfo.isPaid
+                        ? root.alpha(accountTabBtn.badgeColor, 0.22)
+                        : root.alpha(root.foreground, 0.07)
+                      borderSpec: Border.flat(
+                        accountTabBtn.typeInfo.isPaid
+                          ? root.alpha(accountTabBtn.badgeColor, 0.65)
+                          : root.alpha(root.foreground, 0.22),
+                        1
+                      )
+
+                      Text {
+                        id: accountTypeBadgeText
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: accountTabBtn.typeInfo.label
+                        color: accountTabBtn.badgeColor
+                        font.family: root.fontFamily
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
+                        font.bold: accountTabBtn.typeInfo.isPaid
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1846,6 +1917,22 @@ Panel {
                   id: accountActionsRow
                   anchors.verticalCenter: parent.verticalCenter
                   spacing: Style.space(6)
+
+                  Button {
+                    height: Style.spacing.controlHeight - Style.space(4)
+                    text: root.activeAccountTab
+                      ? (root.activeAccountTab.accountTypeInfo || AccountsHistory.accountTypeInfo(root.activeAccountTab)).label
+                      : "Grátis"
+                    tooltipText: "Clique para alternar o tipo da conta (Grátis / Pro / Ultra)."
+                    bordered: true
+                    foreground: root.activeAccountTab
+                      ? root.accountTypeBadgeColor(root.activeAccountTab.accountTypeInfo || AccountsHistory.accountTypeInfo(root.activeAccountTab))
+                      : root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    verticalPadding: Style.space(2)
+                    onClicked: if (root.activeAccountTab) root.cycleAccountType(root.activeAccountTab.id)
+                  }
 
                   Button {
                     height: Style.spacing.controlHeight - Style.space(4)

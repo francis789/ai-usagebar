@@ -80,6 +80,60 @@ function sessionAvailable(record) {
   return clampPercent(100 - clampPercent(record.session_pct))
 }
 
+function accountTypeLabel(key) {
+  if (key === "pro") return "Pro"
+  if (key === "ultra") return "Ultra"
+  if (key === "plus") return "Plus"
+  if (key === "team") return "Team"
+  if (key === "enterprise") return "Enterprise"
+  return "Grátis"
+}
+
+function normalizeAccountType(raw) {
+  var text = String(raw || "").trim()
+  if (text === "") return { key: "", label: "" }
+  var lower = text.toLowerCase()
+  if (lower === "antigravity") return { key: "", label: "" }
+  if (lower.indexOf("ultra") !== -1) return { key: "ultra", label: "Ultra" }
+  if (lower.indexOf("pro") !== -1) return { key: "pro", label: "Pro" }
+  if (lower.indexOf("enterprise") !== -1) return { key: "enterprise", label: "Enterprise" }
+  if (lower.indexOf("team") !== -1) return { key: "team", label: "Team" }
+  if (lower.indexOf("plus") !== -1) return { key: "plus", label: "Plus" }
+  if (lower.indexOf("free") !== -1 || lower.indexOf("grát") !== -1 || lower.indexOf("gratis") !== -1) {
+    return { key: "free", label: "Grátis" }
+  }
+  var shortLabel = text.length > 12 ? text.slice(0, 12) : text
+  return { key: "custom", label: shortLabel }
+}
+
+function accountTypeInfo(record) {
+  if (!record) return { key: "free", label: "Grátis", isPaid: false }
+  var explicit = normalizeAccountType(record.accountType)
+  if (explicit.key !== "") {
+    return {
+      key: explicit.key,
+      label: explicit.label,
+      isPaid: explicit.key !== "free"
+    }
+  }
+  var fromPlan = normalizeAccountType(record.plan)
+  if (fromPlan.key !== "") {
+    return {
+      key: fromPlan.key,
+      label: fromPlan.label,
+      isPaid: fromPlan.key !== "free"
+    }
+  }
+  return { key: "free", label: "Grátis", isPaid: false }
+}
+
+function nextAccountType(record) {
+  var current = accountTypeInfo(record).key
+  if (current === "free") return "pro"
+  if (current === "pro") return "ultra"
+  return "free"
+}
+
 function cloneAccounts(map) {
   var out = {}
   if (!map || typeof map !== "object") return out
@@ -92,6 +146,7 @@ function cloneAccounts(map) {
       id: typeof v.id === "string" && v.id !== "" ? v.id : k,
       label: typeof v.label === "string" ? v.label : "",
       plan: typeof v.plan === "string" ? v.plan : "Antigravity",
+      accountType: typeof v.accountType === "string" ? v.accountType : "",
       session_pct: clampPercent(v.session_pct),
       session_reset: v.session_reset || null,
       weekly_pct: clampPercent(v.weekly_pct),
@@ -126,6 +181,7 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     id: id,
     label: prev ? prev.label : "",
     plan: typeof cache.plan === "string" && cache.plan !== "" ? cache.plan : (prev ? prev.plan : "Antigravity"),
+    accountType: prev && typeof prev.accountType === "string" ? prev.accountType : "",
     session_pct: clampPercent(cache.session_pct),
     session_reset: cache.session_reset || null,
     weekly_pct: clampPercent(cache.weekly_pct),
@@ -170,6 +226,26 @@ function renameAccount(state, accountId, newLabel) {
   var cleaned = String(newLabel || "").trim().slice(0, 120)
   if (accounts[id].label === cleaned) return { state: current, changed: false }
   accounts[id].label = cleaned
+  return {
+    state: {
+      version: 1,
+      activeId: current.activeId || "",
+      accounts: accounts
+    },
+    changed: true
+  }
+}
+
+function setAccountType(state, accountId, newType) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var id = String(accountId || "").trim()
+  if (id === "") return { state: current, changed: false }
+  var accounts = cloneAccounts(current.accounts)
+  if (!accounts[id]) return { state: current, changed: false }
+  var normalized = normalizeAccountType(newType)
+  var cleaned = normalized.key !== "" ? (normalized.key === "custom" ? normalized.label : normalized.key) : ""
+  if (accounts[id].accountType === cleaned) return { state: current, changed: false }
+  accounts[id].accountType = cleaned
   return {
     state: {
       version: 1,
@@ -228,6 +304,8 @@ function orderedAccounts(state) {
       id: typeof rec.id === "string" && rec.id !== "" ? rec.id : id,
       label: typeof rec.label === "string" ? rec.label : "",
       plan: typeof rec.plan === "string" ? rec.plan : "Antigravity",
+      accountType: typeof rec.accountType === "string" ? rec.accountType : "",
+      accountTypeInfo: accountTypeInfo(rec),
       session_pct: clampPercent(rec.session_pct),
       session_reset: rec.session_reset || null,
       weekly_pct: clampPercent(rec.weekly_pct),
