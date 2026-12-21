@@ -83,6 +83,7 @@ function sessionAvailable(record) {
 function accountTypeLabel(key) {
   if (key === "pro") return "Pro"
   if (key === "ultra") return "Ultra"
+  if (key === "jio") return "Jio"
   if (key === "plus") return "Plus"
   if (key === "team") return "Team"
   if (key === "enterprise") return "Enterprise"
@@ -95,6 +96,7 @@ function normalizeAccountType(raw) {
   var lower = text.toLowerCase()
   if (lower === "antigravity") return { key: "", label: "" }
   if (lower.indexOf("ultra") !== -1) return { key: "ultra", label: "Ultra" }
+  if (lower.indexOf("jio") !== -1) return { key: "jio", label: "Jio" }
   if (lower.indexOf("pro") !== -1) return { key: "pro", label: "Pro" }
   if (lower.indexOf("enterprise") !== -1) return { key: "enterprise", label: "Enterprise" }
   if (lower.indexOf("team") !== -1) return { key: "team", label: "Team" }
@@ -131,6 +133,7 @@ function nextAccountType(record) {
   var current = accountTypeInfo(record).key
   if (current === "free") return "pro"
   if (current === "pro") return "ultra"
+  if (current === "ultra") return "jio"
   return "free"
 }
 

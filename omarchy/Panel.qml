@@ -368,6 +368,7 @@ Panel {
   function accountTypeBadgeColor(typeInfo) {
     if (!typeInfo || !typeInfo.isPaid) return dim
     if (typeInfo.key === "ultra") return themeYellow
+    if (typeInfo.key === "jio") return themeGreen
     if (typeInfo.key === "pro") return Commons.Color.accent
     if (typeInfo.key === "enterprise") return themeOrange
     return themeGreen
@@ -1923,7 +1924,7 @@ Panel {
                     text: root.activeAccountTab
                       ? (root.activeAccountTab.accountTypeInfo || AccountsHistory.accountTypeInfo(root.activeAccountTab)).label
                       : "Free"
-                    tooltipText: "Clique para alternar o tipo da conta (Free / Pro / Ultra)."
+                    tooltipText: "Clique para alternar o tipo da conta (Free / Pro / Ultra / Jio)."
                     bordered: true
                     foreground: root.activeAccountTab
                       ? root.accountTypeBadgeColor(root.activeAccountTab.accountTypeInfo || AccountsHistory.accountTypeInfo(root.activeAccountTab))
