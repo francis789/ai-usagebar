@@ -219,7 +219,9 @@ Panel {
   property var accountHistoryState: AccountsHistory.emptyState()
   property string selectedAccountTabId: ""
   property bool editingAccountLabel: false
+  property string editingAccountTargetId: ""
   property string editingAccountDraft: ""
+  property string pendingDeleteAccountId: ""
   readonly property var antigravityAccountTabs: AccountsHistory.orderedAccounts(accountHistoryState)
   readonly property var activeAccountTab: {
     var tabs = antigravityAccountTabs
@@ -343,24 +345,65 @@ Panel {
   function selectAccountTab(id) {
     selectedAccountTabId = String(id || "")
     editingAccountLabel = false
+    editingAccountTargetId = ""
     editingAccountDraft = ""
+    pendingDeleteAccountId = ""
   }
 
   function startRenameAccount() {
     if (!activeAccountTab) return
+    pendingDeleteAccountId = ""
+    editingAccountTargetId = activeAccountTab.id
     editingAccountDraft = activeAccountTab.label || AccountsHistory.shortAccountId(activeAccountTab.id)
     editingAccountLabel = true
   }
 
+  function cancelRenameAccount() {
+    editingAccountLabel = false
+    editingAccountTargetId = ""
+    editingAccountDraft = ""
+  }
+
   function commitRenameAccount() {
-    if (!activeAccountTab) {
-      editingAccountLabel = false
+    var targetId = editingAccountTargetId !== ""
+      ? editingAccountTargetId
+      : (activeAccountTab ? activeAccountTab.id : "")
+    if (targetId === "") {
+      cancelRenameAccount()
       return
     }
-    var result = AccountsHistory.renameAccount(accountHistoryState, activeAccountTab.id, editingAccountDraft)
-    editingAccountLabel = false
+    var result = AccountsHistory.renameAccount(accountHistoryState, targetId, editingAccountDraft)
+    cancelRenameAccount()
     if (result.changed) {
       accountHistoryState = result.state
+      saveAntigravityHistory()
+    }
+  }
+
+  function requestDeleteAccount(id) {
+    var targetId = String(id || "")
+    if (targetId === "") return
+    cancelRenameAccount()
+    pendingDeleteAccountId = targetId
+  }
+
+  function cancelDeleteAccount() {
+    pendingDeleteAccountId = ""
+  }
+
+  function confirmDeleteAccount(id) {
+    var targetId = String(id || "")
+    if (targetId === "") return
+    var result = AccountsHistory.deleteAccount(accountHistoryState, targetId)
+    pendingDeleteAccountId = ""
+    if (result.changed) {
+      accountHistoryState = result.state
+      if (selectedAccountTabId === targetId) {
+        var remaining = AccountsHistory.orderedAccounts(accountHistoryState)
+        selectedAccountTabId = accountHistoryState.activeId !== ""
+          ? accountHistoryState.activeId
+          : (remaining.length > 0 ? remaining[0].id : "")
+      }
       saveAntigravityHistory()
     }
   }
@@ -1894,14 +1937,13 @@ Panel {
               width: parent.width
               spacing: Style.space(6)
 
-              Row {
+              Column {
                 visible: !root.editingAccountLabel
                 width: parent.width
-                spacing: Style.space(8)
+                spacing: Style.space(6)
 
                 Text {
-                  width: Math.max(0, parent.width - accountActionsRow.width - parent.spacing)
-                  anchors.verticalCenter: parent.verticalCenter
+                  width: parent.width
                   text: root.activeAccountTab
                     ? ("Conta: " + AccountsHistory.displayLabel(root.activeAccountTab)
                       + (root.activeAccountTab.isActive ? " (atual)" : " (deslogada)"))
@@ -1914,9 +1956,10 @@ Panel {
                   elide: Text.ElideMiddle
                 }
 
-                Row {
+                Flow {
                   id: accountActionsRow
-                  anchors.verticalCenter: parent.verticalCenter
+                  width: parent.width
+                  flow: Flow.LeftToRight
                   spacing: Style.space(6)
 
                   Button {
@@ -1938,6 +1981,9 @@ Panel {
                   Button {
                     height: Style.spacing.controlHeight - Style.space(4)
                     text: "Renomear"
+                    tooltipText: root.activeAccountTab
+                      ? ("Altera apenas o nome exibido; o ID fixo (" + AccountsHistory.shortAccountId(root.activeAccountTab.id) + ") é preservado.")
+                      : "Altera apenas o nome exibido."
                     bordered: true
                     foreground: root.foreground
                     fontFamily: root.fontFamily
@@ -1958,55 +2004,111 @@ Panel {
                     verticalPadding: Style.space(2)
                     onClicked: if (root.activeAccountTab) root.resetInactiveAccount(root.activeAccountTab.id)
                   }
+
+                  Button {
+                    visible: root.activeAccountTab !== null
+                      && root.pendingDeleteAccountId !== root.activeAccountTab.id
+                    height: Style.spacing.controlHeight - Style.space(4)
+                    text: "Excluir"
+                    tooltipText: root.activeAccountTab && root.activeAccountTab.isActive
+                      ? "Remove esta aba do histórico local. Se continuar logada no Antigravity, ela voltará na próxima atualização."
+                      : "Remove esta aba do histórico local."
+                    bordered: true
+                    foreground: root.urgent
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    verticalPadding: Style.space(2)
+                    onClicked: if (root.activeAccountTab) root.requestDeleteAccount(root.activeAccountTab.id)
+                  }
+
+                  Button {
+                    visible: root.activeAccountTab !== null
+                      && root.pendingDeleteAccountId === root.activeAccountTab.id
+                    height: Style.spacing.controlHeight - Style.space(4)
+                    text: "Confirmar exclusão"
+                    bordered: true
+                    selected: true
+                    foreground: root.urgent
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    verticalPadding: Style.space(2)
+                    onClicked: if (root.activeAccountTab) root.confirmDeleteAccount(root.activeAccountTab.id)
+                  }
+
+                  Button {
+                    visible: root.activeAccountTab !== null
+                      && root.pendingDeleteAccountId === root.activeAccountTab.id
+                    height: Style.spacing.controlHeight - Style.space(4)
+                    text: "Cancelar"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    verticalPadding: Style.space(2)
+                    onClicked: root.cancelDeleteAccount()
+                  }
                 }
               }
 
-              Row {
+              Column {
                 visible: root.editingAccountLabel
                 width: parent.width
-                spacing: Style.space(6)
+                spacing: Style.space(4)
 
-                TextField {
-                  id: accountLabelField
-                  width: Math.max(0, parent.width - saveLabelBtn.width - cancelLabelBtn.width - parent.spacing * 2)
-                  height: Style.spacing.controlHeight
-                  text: root.editingAccountDraft
-                  placeholderText: "E-mail ou nome da conta"
-                  color: root.foreground
+                Row {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  TextField {
+                    id: accountLabelField
+                    width: Math.max(0, parent.width - saveLabelBtn.width - cancelLabelBtn.width - parent.spacing * 2)
+                    height: Style.spacing.controlHeight
+                    text: root.editingAccountDraft
+                    placeholderText: "E-mail ou nome da conta"
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    onTextChanged: root.editingAccountDraft = text
+                    onAccepted: root.commitRenameAccount()
+                    Keys.onEscapePressed: root.cancelRenameAccount()
+                  }
+
+                  Button {
+                    id: saveLabelBtn
+                    height: Style.spacing.controlHeight
+                    text: "Salvar"
+                    bordered: true
+                    selected: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.commitRenameAccount()
+                  }
+
+                  Button {
+                    id: cancelLabelBtn
+                    height: Style.spacing.controlHeight
+                    text: "Cancelar"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.cancelRenameAccount()
+                  }
+                }
+
+                Text {
+                  width: parent.width
+                  text: "ID fixo: "
+                    + AccountsHistory.shortAccountId(root.editingAccountTargetId !== ""
+                      ? root.editingAccountTargetId
+                      : (root.activeAccountTab ? root.activeAccountTab.id : ""))
+                    + " (não é alterado ao renomear)"
+                  textFormat: Text.PlainText
+                  color: root.dim
                   font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  onTextChanged: root.editingAccountDraft = text
-                  onAccepted: root.commitRenameAccount()
-                  Keys.onEscapePressed: {
-                    root.editingAccountLabel = false
-                    root.editingAccountDraft = ""
-                  }
-                }
-
-                Button {
-                  id: saveLabelBtn
-                  height: Style.spacing.controlHeight
-                  text: "Salvar"
-                  bordered: true
-                  selected: true
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  fontSize: Style.font.caption
-                  onClicked: root.commitRenameAccount()
-                }
-
-                Button {
-                  id: cancelLabelBtn
-                  height: Style.spacing.controlHeight
-                  text: "Cancelar"
-                  bordered: true
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  fontSize: Style.font.caption
-                  onClicked: {
-                    root.editingAccountLabel = false
-                    root.editingAccountDraft = ""
-                  }
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
                 }
               }
             }

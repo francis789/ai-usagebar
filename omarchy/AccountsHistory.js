@@ -2,6 +2,7 @@
 
 var SESSION_WINDOW_SECS = 18000
 var WEEKLY_WINDOW_SECS = 604800
+var MAX_ALIASES = 20
 
 function clampPercent(value) {
   var num = Number(value)
@@ -137,6 +138,56 @@ function nextAccountType(record) {
   return "free"
 }
 
+function normalizeAliases(rawAliases, canonicalId) {
+  var out = []
+  var seen = {}
+  var primary = String(canonicalId || "").trim()
+  if (primary !== "") seen[primary] = true
+  if (!Array.isArray(rawAliases)) return out
+  for (var i = 0; i < rawAliases.length && out.length < MAX_ALIASES; i++) {
+    if (typeof rawAliases[i] !== "string") continue
+    var alias = rawAliases[i].trim()
+    if (alias === "" || seen[alias]) continue
+    seen[alias] = true
+    out.push(alias)
+  }
+  return out
+}
+
+function findAccountIdByAlias(accounts, rawId) {
+  var id = String(rawId || "").trim()
+  if (id === "" || !accounts || typeof accounts !== "object") return ""
+  if (accounts[id]) return id
+  var keys = Object.keys(accounts)
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i]
+    var rec = accounts[k]
+    if (!rec || typeof rec !== "object") continue
+    if (rec.id === id) return k
+    if (Array.isArray(rec.aliases) && rec.aliases.indexOf(id) !== -1) return k
+  }
+  return ""
+}
+
+function findUniqueAccountIdByWeeklyReset(accounts, cache) {
+  if (!accounts || typeof accounts !== "object" || !cache || typeof cache !== "object") return ""
+  var cacheWeeklyPct = clampPercent(cache.weekly_pct)
+  if (cacheWeeklyPct <= 0) return ""
+  var cacheResetMs = parseResetMs(cache.weekly_reset)
+  if (!isFinite(cacheResetMs)) return ""
+  var keys = Object.keys(accounts)
+  var matches = []
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i]
+    var rec = accounts[k]
+    if (!rec || typeof rec !== "object") continue
+    if (rec.resetLocal === true) continue
+    if (clampPercent(rec.weekly_pct) <= 0) continue
+    if (parseResetMs(rec.weekly_reset) === cacheResetMs) matches.push(k)
+  }
+  return matches.length === 1 ? matches[0] : ""
+}
+
 function cloneAccounts(map) {
   var out = {}
   if (!map || typeof map !== "object") return out
@@ -145,8 +196,10 @@ function cloneAccounts(map) {
     var k = keys[i]
     var v = map[k]
     if (!v || typeof v !== "object") continue
+    var canonicalId = typeof v.id === "string" && v.id !== "" ? v.id : k
     out[k] = {
-      id: typeof v.id === "string" && v.id !== "" ? v.id : k,
+      id: canonicalId,
+      aliases: normalizeAliases(v.aliases, canonicalId),
       label: typeof v.label === "string" ? v.label : "",
       plan: typeof v.plan === "string" ? v.plan : "Antigravity",
       accountType: typeof v.accountType === "string" ? v.accountType : "",
@@ -175,13 +228,27 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     return { state: current, changed: false }
   }
   if (!cache || typeof cache !== "object") return { state: current, changed: false }
-  var id = typeof cache.account === "string" ? cache.account.trim() : ""
-  if (id === "") return { state: current, changed: false }
+  var cacheId = typeof cache.account === "string" ? cache.account.trim() : ""
+  if (cacheId === "") return { state: current, changed: false }
 
   var accounts = cloneAccounts(current.accounts)
-  var prev = accounts[id] || null
+  var matchedId = findAccountIdByAlias(accounts, cacheId)
+  var matchedByReset = false
+  if (matchedId === "") {
+    matchedId = findUniqueAccountIdByWeeklyReset(accounts, cache)
+    matchedByReset = matchedId !== ""
+  }
+
+  var canonicalId = matchedId !== "" ? matchedId : cacheId
+  var prev = matchedId !== "" ? accounts[matchedId] : null
+  var prevAliases = prev ? normalizeAliases(prev.aliases, prev.id || canonicalId) : []
+  var nextAliases = cacheId !== canonicalId
+    ? normalizeAliases(prevAliases.concat([cacheId]), prev ? (prev.id || canonicalId) : canonicalId)
+    : prevAliases
+
   var next = {
-    id: id,
+    id: prev ? (prev.id || canonicalId) : canonicalId,
+    aliases: nextAliases,
     label: prev ? prev.label : "",
     plan: typeof cache.plan === "string" && cache.plan !== "" ? cache.plan : (prev ? prev.plan : "Antigravity"),
     accountType: prev && typeof prev.accountType === "string" ? prev.accountType : "",
@@ -197,8 +264,10 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     updatedAt: typeof nowIso === "string" ? nowIso : (prev ? prev.updatedAt : "")
   }
 
-  var changed = current.activeId !== id
+  var changed = current.activeId !== canonicalId
     || !prev
+    || matchedByReset
+    || prevAliases.length !== nextAliases.length
     || prev.session_pct !== next.session_pct
     || prev.session_reset !== next.session_reset
     || prev.weekly_pct !== next.weekly_pct
@@ -209,11 +278,11 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     || prev.tp_weekly_reset !== next.tp_weekly_reset
     || prev.resetLocal !== false
 
-  accounts[id] = next
+  accounts[canonicalId] = next
   return {
     state: {
       version: 1,
-      activeId: id,
+      activeId: canonicalId,
       accounts: accounts
     },
     changed: changed
@@ -222,12 +291,12 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
 
 function renameAccount(state, accountId, newLabel) {
   var current = state && typeof state === "object" ? state : emptyState()
-  var id = String(accountId || "").trim()
-  if (id === "") return { state: current, changed: false }
   var accounts = cloneAccounts(current.accounts)
-  if (!accounts[id]) return { state: current, changed: false }
+  var id = findAccountIdByAlias(accounts, accountId)
+  if (id === "" || !accounts[id]) return { state: current, changed: false }
   var cleaned = String(newLabel || "").trim().slice(0, 120)
   if (accounts[id].label === cleaned) return { state: current, changed: false }
+  // Preserva estritamente o ID e aliases; apenas o rótulo exibido é alterado.
   accounts[id].label = cleaned
   return {
     state: {
@@ -239,12 +308,28 @@ function renameAccount(state, accountId, newLabel) {
   }
 }
 
+function deleteAccount(state, accountId) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var accounts = cloneAccounts(current.accounts)
+  var id = findAccountIdByAlias(accounts, accountId)
+  if (id === "" || !accounts[id]) return { state: current, changed: false }
+  delete accounts[id]
+  var nextActiveId = current.activeId === id ? "" : (current.activeId || "")
+  return {
+    state: {
+      version: 1,
+      activeId: nextActiveId,
+      accounts: accounts
+    },
+    changed: true
+  }
+}
+
 function setAccountType(state, accountId, newType) {
   var current = state && typeof state === "object" ? state : emptyState()
-  var id = String(accountId || "").trim()
-  if (id === "") return { state: current, changed: false }
   var accounts = cloneAccounts(current.accounts)
-  if (!accounts[id]) return { state: current, changed: false }
+  var id = findAccountIdByAlias(accounts, accountId)
+  if (id === "" || !accounts[id]) return { state: current, changed: false }
   var normalized = normalizeAccountType(newType)
   var cleaned = normalized.key !== "" ? (normalized.key === "custom" ? normalized.label : normalized.key) : ""
   if (accounts[id].accountType === cleaned) return { state: current, changed: false }
@@ -261,10 +346,9 @@ function setAccountType(state, accountId, newType) {
 
 function resetAccountLimits(state, accountId, nowIso) {
   var current = state && typeof state === "object" ? state : emptyState()
-  var id = String(accountId || "").trim()
-  if (id === "" || id === current.activeId) return { state: current, changed: false }
   var accounts = cloneAccounts(current.accounts)
-  if (!accounts[id]) return { state: current, changed: false }
+  var id = findAccountIdByAlias(accounts, accountId)
+  if (id === "" || id === current.activeId || !accounts[id]) return { state: current, changed: false }
   accounts[id].session_pct = 0
   accounts[id].session_reset = null
   accounts[id].weekly_pct = 0
@@ -305,6 +389,7 @@ function orderedAccounts(state) {
     if (!rec || typeof rec !== "object") continue
     var item = {
       id: typeof rec.id === "string" && rec.id !== "" ? rec.id : id,
+      aliases: normalizeAliases(rec.aliases, typeof rec.id === "string" && rec.id !== "" ? rec.id : id),
       label: typeof rec.label === "string" ? rec.label : "",
       plan: typeof rec.plan === "string" ? rec.plan : "Antigravity",
       accountType: typeof rec.accountType === "string" ? rec.accountType : "",
