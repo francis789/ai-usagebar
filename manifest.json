@@ -44,6 +44,7 @@
       "showCursorCredits": true,
       "showAntigravityGemini": true,
       "showAntigravityClaudeGpt": true,
+      "antigravityCheckThreshold": 101,
       "showPriorities": false,
       "showPriorityShortcut": false,
       "recentHours": 3,
@@ -207,6 +208,16 @@
         "label": "Show Third-party models",
         "description": "Show the Third-party models pool in the top bar and tooltip. The panel list drops its Session and Weekly rows too. At least one Antigravity pool stays visible.",
         "defaultValue": true
+      },
+      {
+        "key": "antigravityCheckThreshold",
+        "type": "integer",
+        "label": "Antigravity checked badge threshold (%)",
+        "description": "Minimum combined daily and weekly remaining percentage (strictly greater than this value) to show the checked badge on Antigravity account tabs once the daily reset time has been reached.",
+        "min": 0,
+        "max": 200,
+        "step": 1,
+        "defaultValue": 101
       },
       {
         "key": "showPriorities",

@@ -3,6 +3,93 @@
 var SESSION_WINDOW_SECS = 18000
 var WEEKLY_WINDOW_SECS = 604800
 var MAX_ALIASES = 20
+var DEFAULT_CHECK_THRESHOLD = 101
+
+function normalizeCheckThreshold(value) {
+  if (value === null || value === undefined || String(value).trim() === "") {
+    return DEFAULT_CHECK_THRESHOLD
+  }
+  var num = Number(value)
+  if (!isFinite(num)) return DEFAULT_CHECK_THRESHOLD
+  return Math.max(0, Math.min(200, Math.round(num)))
+}
+
+function formatCountdown(remainingMs) {
+  if (!isFinite(remainingMs) || remainingMs <= 0) return "agora"
+  var totalMinutes = Math.floor(remainingMs / 60000)
+  var totalHours = Math.floor(totalMinutes / 60)
+  var days = Math.floor(totalHours / 24)
+  var hours = totalHours % 24
+  var minutes = totalMinutes % 60
+  if (days > 0) return days + "d " + hours + "h"
+  if (totalHours > 0) return totalHours + "h"
+  return Math.max(1, minutes) + "m"
+}
+
+function accountCheckStatus(record, threshold, nowMs) {
+  var limit = normalizeCheckThreshold(threshold)
+  var now = Number(nowMs)
+  if (!isFinite(now)) now = Date.now()
+  if (!record || typeof record !== "object") {
+    return {
+      checked: false,
+      combined: 0,
+      threshold: limit,
+      sessionResetReached: false,
+      countdownText: "",
+      targetReset: null,
+      targetKind: "weekly"
+    }
+  }
+
+  var sessionAvail = sessionAvailable(record)
+  var weeklyAvail = weeklyAvailable(record)
+  var combined = sessionAvail + weeklyAvail
+  var sessionResetMs = parseResetMs(record.session_reset)
+  var weeklyResetMs = parseResetMs(record.weekly_reset)
+  var sessionResetReached = record.resetLocal === true
+    || !record.session_reset
+    || !isFinite(sessionResetMs)
+    || now >= sessionResetMs
+  var meetsThreshold = combined > limit
+  var checked = meetsThreshold && sessionResetReached
+
+  if (checked) {
+    return {
+      checked: true,
+      combined: combined,
+      threshold: limit,
+      sessionResetReached: sessionResetReached,
+      countdownText: "",
+      targetReset: null,
+      targetKind: ""
+    }
+  }
+
+  var targetKind = "weekly"
+  var targetReset = record.weekly_reset || null
+  var targetMs = weeklyResetMs
+  if (meetsThreshold && !sessionResetReached) {
+    targetKind = "session"
+    targetReset = record.session_reset || null
+    targetMs = sessionResetMs
+  } else if ((!record.weekly_reset || !isFinite(targetMs)) && record.session_reset && isFinite(sessionResetMs)) {
+    targetKind = "session"
+    targetReset = record.session_reset
+    targetMs = sessionResetMs
+  }
+
+  var countdownText = isFinite(targetMs) ? formatCountdown(targetMs - now) : ""
+  return {
+    checked: false,
+    combined: combined,
+    threshold: limit,
+    sessionResetReached: sessionResetReached,
+    countdownText: countdownText,
+    targetReset: targetReset,
+    targetKind: targetKind
+  }
+}
 
 function clampPercent(value) {
   var num = Number(value)

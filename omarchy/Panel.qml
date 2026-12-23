@@ -163,6 +163,7 @@ Panel {
   readonly property bool showCursorCredits: Model.booleanSetting(setting("showCursorCredits", true), true)
   readonly property bool showAntigravityGemini: Model.booleanSetting(setting("showAntigravityGemini", true), true)
   readonly property bool showAntigravityClaudeGpt: Model.booleanSetting(setting("showAntigravityClaudeGpt", true), true)
+  readonly property int antigravityCheckThreshold: AccountsHistory.normalizeCheckThreshold(setting("antigravityCheckThreshold", 101))
   readonly property bool brandIcons: Model.booleanSetting(setting("brandIcons", true), true)
   // Without logos a tab has nothing but its name, so names always show.
   readonly property bool tabNamesSetting: Model.booleanSetting(setting("tabNames", false), false)
@@ -583,6 +584,12 @@ Panel {
     var next = Model.normalizeShowAs(value)
     if (next === showAs) return
     persistWidgetSettings({ showAs: next })
+  }
+
+  function setAntigravityCheckThreshold(value) {
+    var next = AccountsHistory.normalizeCheckThreshold(value)
+    if (next === antigravityCheckThreshold) return
+    persistWidgetSettings({ antigravityCheckThreshold: next })
   }
 
   function setMetricShown(entryId, key) {
@@ -1595,6 +1602,7 @@ Panel {
             uiLocaleSetting: root.uiLocaleSetting
             barWindow: root.barWindow
             showAs: root.showAs
+            antigravityCheckThreshold: root.antigravityCheckThreshold
             brandIcons: root.brandIcons
             tabNames: root.tabNamesSetting
             barProviderChoices: root.barProviderChoices
@@ -1610,6 +1618,7 @@ Panel {
             onUiLocaleRequested: function(value) { root.setUiLocale(value) }
             onBarWindowRequested: function(value) { root.setBarWindow(value) }
             onShowAsRequested: function(value) { root.setShowAs(value) }
+            onAntigravityCheckThresholdRequested: function(value) { root.setAntigravityCheckThreshold(value) }
             onMetricToggleRequested: function(entryId, key) { root.setMetricShown(entryId, key) }
             onBrandIconsRequested: function(enabled) { root.setBrandIcons(enabled) }
             onTabNamesRequested: function(enabled) { root.setTabNames(enabled) }
@@ -1861,6 +1870,14 @@ Panel {
                   readonly property bool isCurrentTab: root.activeAccountTab !== null && root.activeAccountTab.id === modelData.id
                   readonly property var typeInfo: modelData.accountTypeInfo || AccountsHistory.accountTypeInfo(modelData)
                   readonly property color badgeColor: root.accountTypeBadgeColor(typeInfo)
+                  readonly property var checkStatus: AccountsHistory.accountCheckStatus(modelData, root.antigravityCheckThreshold, root.nowMs)
+                  readonly property string checkTooltip: checkStatus.checked
+                    ? ("Verificado — soma " + checkStatus.combined + "% > " + checkStatus.threshold + "% e reset diário atingido")
+                    : ("Soma " + checkStatus.combined + "% (limite > " + checkStatus.threshold + "%)"
+                      + (checkStatus.countdownText !== ""
+                        ? (" · reset " + (checkStatus.targetKind === "session" ? "diário" : "semanal")
+                          + (checkStatus.countdownText === "agora" ? " pendente" : " em " + checkStatus.countdownText))
+                        : ""))
 
                   height: Style.spacing.controlHeight
                   implicitWidth: accountTabRowContent.implicitWidth + Style.spacing.controlPaddingX * 2
@@ -1869,10 +1886,12 @@ Panel {
                   Accessible.name: AccountsHistory.displayLabel(modelData)
                     + " " + typeInfo.label
                     + " " + modelData.weeklyAvailable + "%"
+                    + (checkStatus.checked ? " verificado" : (checkStatus.countdownText !== "" ? " reset em " + checkStatus.countdownText : ""))
                   tooltipText: AccountsHistory.displayLabel(modelData)
                     + " [" + typeInfo.label + "]"
                     + " — " + modelData.weeklyAvailable + "% semanal disponível"
                     + (modelData.isActive ? " (logada)" : " (deslogada)")
+                    + "\n" + checkTooltip
                   selected: isCurrentTab
                   bordered: true
                   foreground: root.foreground
@@ -1924,6 +1943,36 @@ Panel {
                         font.family: root.fontFamily
                         font.pixelSize: Math.max(9, Style.font.caption - 1)
                         font.bold: accountTabBtn.typeInfo.isPaid
+                      }
+                    }
+
+                    BorderSurface {
+                      visible: accountTabBtn.checkStatus.checked || accountTabBtn.checkStatus.countdownText !== ""
+                      anchors.verticalCenter: parent.verticalCenter
+                      implicitWidth: accountCheckBadgeText.implicitWidth + Style.space(8)
+                      implicitHeight: accountCheckBadgeText.implicitHeight + Style.space(2)
+                      radius: Style.space(4)
+                      color: accountTabBtn.checkStatus.checked
+                        ? root.alpha(root.themeGreen, 0.22)
+                        : root.alpha(root.foreground, 0.07)
+                      borderSpec: Border.flat(
+                        accountTabBtn.checkStatus.checked
+                          ? root.alpha(root.themeGreen, 0.65)
+                          : root.alpha(root.foreground, 0.22),
+                        1
+                      )
+
+                      Text {
+                        id: accountCheckBadgeText
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: accountTabBtn.checkStatus.checked
+                          ? "󰄬"
+                          : accountTabBtn.checkStatus.countdownText
+                        color: accountTabBtn.checkStatus.checked ? root.themeGreen : root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
+                        font.bold: accountTabBtn.checkStatus.checked
                       }
                     }
                   }

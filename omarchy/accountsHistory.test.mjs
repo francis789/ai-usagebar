@@ -203,4 +203,126 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(delMissing.changed, false);
 }
 
+// normalizeCheckThreshold clamps and falls back cleanly to 101.
+{
+  assert.equal(ctx.normalizeCheckThreshold(undefined), 101);
+  assert.equal(ctx.normalizeCheckThreshold(null), 101);
+  assert.equal(ctx.normalizeCheckThreshold(''), 101);
+  assert.equal(ctx.normalizeCheckThreshold('abc'), 101);
+  assert.equal(ctx.normalizeCheckThreshold(-5), 0);
+  assert.equal(ctx.normalizeCheckThreshold(250), 200);
+  assert.equal(ctx.normalizeCheckThreshold(105.4), 105);
+  assert.equal(ctx.normalizeCheckThreshold('100'), 100);
+}
+
+// formatCountdown formats days+hours, hours, minutes, and due resets.
+{
+  assert.equal(ctx.formatCountdown(0), 'agora');
+  assert.equal(ctx.formatCountdown(-60000), 'agora');
+  assert.equal(ctx.formatCountdown(30 * 60000), '30m');
+  assert.equal(ctx.formatCountdown(1000), '1m');
+  assert.equal(ctx.formatCountdown(6 * 3600000 + 15 * 60000), '6h');
+  assert.equal(ctx.formatCountdown(4 * 86400000 + 35 * 60000), '4d 0h');
+  assert.equal(ctx.formatCountdown(5 * 86400000 + 2 * 3600000), '5d 2h');
+}
+
+// accountCheckStatus handles checked vs countdown and custom thresholds.
+{
+  const now = Date.parse('2026-12-23T10:59:43Z');
+
+  // Exactly 101% remaining (100 + 1) is NOT > 101 -> weekly countdown.
+  const exact101 = {
+    session_pct: 0,
+    session_reset: '2026-12-21T20:24:58+00:00',
+    weekly_pct: 99,
+    weekly_reset: '2026-12-23T17:00:22+00:00',
+    resetLocal: false,
+  };
+  const sExact = plain(ctx.accountCheckStatus(exact101, 101, now));
+  assert.equal(sExact.checked, false);
+  assert.equal(sExact.combined, 101);
+  assert.equal(sExact.targetKind, 'weekly');
+  assert.equal(sExact.countdownText, '6h');
+
+  // Lowering threshold to 100 makes 101% checked (since session reset passed).
+  const sLower = plain(ctx.accountCheckStatus(exact101, 100, now));
+  assert.equal(sLower.checked, true);
+  assert.equal(sLower.countdownText, '');
+
+  // > 101% (98 + 9 = 107) but session reset still in the future -> session countdown.
+  const pendingSession = {
+    session_pct: 2,
+    session_reset: '2026-12-23T15:54:01+00:00',
+    weekly_pct: 91,
+    weekly_reset: '2026-12-28T11:55:16+00:00',
+    resetLocal: false,
+  };
+  const sPending = plain(ctx.accountCheckStatus(pendingSession, 101, now));
+  assert.equal(sPending.checked, false);
+  assert.equal(sPending.combined, 107);
+  assert.equal(sPending.sessionResetReached, false);
+  assert.equal(sPending.targetKind, 'session');
+  assert.equal(sPending.countdownText, '4h');
+
+  // Once session reset time is reached, it becomes checked.
+  const afterSessionReset = Date.parse('2026-12-23T15:54:01Z');
+  const sReached = plain(ctx.accountCheckStatus(pendingSession, 101, afterSessionReset));
+  assert.equal(sReached.checked, true);
+  assert.equal(sReached.sessionResetReached, true);
+
+  // Raising threshold to 110 turns it back to weekly countdown.
+  const sHigher = plain(ctx.accountCheckStatus(pendingSession, 110, now));
+  assert.equal(sHigher.checked, false);
+  assert.equal(sHigher.targetKind, 'weekly');
+  assert.equal(sHigher.countdownText, '5d 0h');
+
+  // Exhausted weekly quota (50 + 0 = 50) shows days and hours to weekly reset.
+  const exhausted = {
+    session_pct: 50,
+    session_reset: '2026-12-22T17:18:45+00:00',
+    weekly_pct: 100,
+    weekly_reset: '2026-12-27T11:35:01+00:00',
+    resetLocal: false,
+  };
+  const sExhausted = plain(ctx.accountCheckStatus(exhausted, 101, now));
+  assert.equal(sExhausted.checked, false);
+  assert.equal(sExhausted.combined, 50);
+  assert.equal(sExhausted.targetKind, 'weekly');
+  assert.equal(sExhausted.countdownText, '4d 0h');
+
+  // Locally reset account is treated as checked.
+  const localReset = {
+    session_pct: 0,
+    session_reset: null,
+    weekly_pct: 0,
+    weekly_reset: null,
+    resetLocal: true,
+  };
+  assert.equal(ctx.accountCheckStatus(localReset, 101, now).checked, true);
+
+  // Past weekly reset when still <= threshold shows "agora".
+  const overdueWeekly = {
+    session_pct: 0,
+    session_reset: '2026-12-21T20:24:58+00:00',
+    weekly_pct: 100,
+    weekly_reset: '2026-12-22T10:00:00+00:00',
+    resetLocal: false,
+  };
+  const sOverdue = plain(ctx.accountCheckStatus(overdueWeekly, 101, now));
+  assert.equal(sOverdue.checked, false);
+  assert.equal(sOverdue.countdownText, 'agora');
+
+  // Missing both resets and <= threshold produces empty countdownText.
+  const noResets = {
+    session_pct: 100,
+    session_reset: null,
+    weekly_pct: 100,
+    weekly_reset: null,
+    resetLocal: false,
+  };
+  const sNoResets = plain(ctx.accountCheckStatus(noResets, 101, now));
+  assert.equal(sNoResets.checked, false);
+  assert.equal(sNoResets.countdownText, '');
+}
+
 console.log('AccountsHistory tests passed');

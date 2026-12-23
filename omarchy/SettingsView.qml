@@ -40,6 +40,7 @@ Column {
   property string uiLocaleSetting: "auto"
   property string barWindow: "auto"
   property string showAs: "used"
+  property int antigravityCheckThreshold: 101
   property bool brandIcons: true
   property bool tabNames: false
   signal tabNamesRequested(bool enabled)
@@ -87,6 +88,7 @@ Column {
   signal uiLocaleRequested(string value)
   signal barWindowRequested(string value)
   signal showAsRequested(string value)
+  signal antigravityCheckThresholdRequested(int value)
   signal brandIconsRequested(bool enabled)
   signal barProviderToggleRequested(string entryId)
   signal metricToggleRequested(string entryId, string key)
@@ -664,6 +666,66 @@ Column {
         fontFamily: root.fontFamily
         enabled: !root.saving
         onChanged: function(value) { root.showAsRequested(value) }
+      }
+    }
+  }
+
+  Column {
+    visible: !root.loading
+    width: parent.width
+    spacing: Style.space(8)
+
+    Disclosure {
+      text: root.tr("section.antigravity_check")
+      badge: root.antigravityCheckThreshold + "%"
+      expanded: root.openSection === "antigravityCheck"
+      onToggled: root.toggleSection("antigravityCheck")
+    }
+    Column {
+      visible: root.openSection === "antigravityCheck"
+      width: parent.width
+      spacing: Style.space(8)
+
+      Text {
+        width: parent.width
+        text: root.tr("antigravity_check.help")
+        textFormat: Text.PlainText
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+      Text {
+        width: parent.width
+        text: root.tr("antigravity_check.label")
+        textFormat: Text.PlainText
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        wrapMode: Text.WordWrap
+      }
+      Row {
+        spacing: Style.space(6)
+
+        NumberField {
+          id: checkThresholdField
+          value: root.antigravityCheckThreshold
+          from: 0
+          to: 200
+          stepSize: 1
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          enabled: !root.saving
+          onModified: function(value) { root.antigravityCheckThresholdRequested(value) }
+        }
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          text: "%"
+          textFormat: Text.PlainText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
       }
     }
   }
