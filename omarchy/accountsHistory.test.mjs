@@ -327,7 +327,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
 // orderedAccounts applies the 3-tier rule after the active account:
 // 1. weekly reset earlier than any future daily reset (or already due)
-// 2. combined remaining > threshold, ordered by earliest daily reset then largest sum
+// 2. projected sum after daily reset (100% + weekly) > threshold, ordered by earliest daily reset then largest sum
 // 3. remaining accounts ordered by earliest weekly reset
 {
   const now = Date.parse('2026-12-23T16:42:00Z');
@@ -351,12 +351,20 @@ const plain = value => JSON.parse(JSON.stringify(value));
         weekly_pct: 99,
         weekly_reset: '2026-12-23T17:00:22Z', // +0.3h < +0.75h future daily
       },
+      'acct:tier2-low-daily': {
+        id: 'acct:tier2-low-daily',
+        label: 'francisrocha85',
+        session_pct: 97, // 3% now, 100% after daily reset
+        session_reset: '2026-12-23T17:27:23Z', // +0.75h (earliest future daily)
+        weekly_pct: 25, // 75% -> projected 175% > 101%
+        weekly_reset: '2026-12-30T12:27:23Z',
+      },
       'acct:tier2-a': {
         id: 'acct:tier2-a',
         label: 'tier2-a',
         session_pct: 20, // 80%
         session_reset: '2026-12-23T17:30:00Z', // +0.8h
-        weekly_pct: 70, // 30% -> sum 110%
+        weekly_pct: 70, // 30% -> projected 130% > 101%
         weekly_reset: '2026-12-28T11:55:16Z',
       },
       'acct:tier2-b': {
@@ -364,23 +372,15 @@ const plain = value => JSON.parse(JSON.stringify(value));
         label: 'tier2-b',
         session_pct: 10, // 90%
         session_reset: '2026-12-23T17:30:00Z', // same daily reset -> higher sum wins
-        weekly_pct: 60, // 40% -> sum 130%
+        weekly_pct: 60, // 40% -> projected 140% > 101%
         weekly_reset: '2026-12-30T12:27:23Z',
-      },
-      'acct:tier2-early': {
-        id: 'acct:tier2-early',
-        label: 'tier2-early',
-        session_pct: 50, // 50%
-        session_reset: '2026-12-23T17:27:23Z', // +0.75h (earliest future daily)
-        weekly_pct: 40, // 60% -> sum 110%
-        weekly_reset: '2026-12-29T12:00:00Z',
       },
       'acct:tier3-later': {
         id: 'acct:tier3-later',
         label: 'tier3-later',
         session_pct: 50, // 50%
         session_reset: '2026-12-22T17:18:45Z',
-        weekly_pct: 90, // 10% -> sum 60% (<= 101)
+        weekly_pct: 100, // 0% -> projected 100% (<= 101)
         weekly_reset: '2026-12-29T11:35:01Z',
       },
       'acct:tier3-sooner': {
@@ -388,7 +388,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
         label: 'tier3-sooner',
         session_pct: 50, // 50%
         session_reset: '2026-12-22T17:18:45Z',
-        weekly_pct: 100, // 0% -> sum 50% (<= 101)
+        weekly_pct: 100, // 0% -> projected 100% (<= 101)
         weekly_reset: '2026-12-27T11:35:01Z',
       },
     },
@@ -398,7 +398,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.deepEqual(ordered, [
     'Active',
     'clubenews05',
-    'tier2-early',
+    'francisrocha85',
     'tier2-b',
     'tier2-a',
     'tier3-sooner',

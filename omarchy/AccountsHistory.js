@@ -520,8 +520,8 @@ function orderedAccounts(state, threshold, nowMs) {
       && (item.resetMs <= now || (isFinite(earliestFutureDailyMs) && item.resetMs < earliestFutureDailyMs))) {
       return 1
     }
-    // 2. Soma diária + semanal maior que o percentual definido nas configurações.
-    if (item.combinedAvailable > limit) {
+    // 2. Soma após o reset diário (100% diário + semanal) maior que o percentual definido nas configurações.
+    if ((100 + item.weeklyAvailable) > limit) {
       return 2
     }
     // 3. Demais contas ordenadas pelo reset semanal mais próximo.
