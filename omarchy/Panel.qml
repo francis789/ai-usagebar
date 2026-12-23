@@ -1870,7 +1870,6 @@ Panel {
                   readonly property var typeInfo: modelData.accountTypeInfo || AccountsHistory.accountTypeInfo(modelData)
                   readonly property color badgeColor: root.accountTypeBadgeColor(typeInfo)
                   readonly property var checkStatus: AccountsHistory.accountCheckStatus(modelData, root.antigravityCheckThreshold, root.nowMs)
-                  readonly property bool meetsThreshold: checkStatus.combined > checkStatus.threshold
                   readonly property string checkTooltip: checkStatus.checked
                     ? ("Verificado — soma " + checkStatus.combined + "% > " + checkStatus.threshold + "% e reset diário atingido")
                     : ("Soma " + checkStatus.combined + "% (limite > " + checkStatus.threshold + "%)"
@@ -2045,35 +2044,15 @@ Panel {
                       }
                     }
 
-                    Item {
+                    Text {
+                      id: accountCardMetricsText
                       width: parent.width
-                      implicitHeight: Math.max(accountCardMetricsText.implicitHeight, accountCardSumText.implicitHeight)
-
-                      Text {
-                        id: accountCardMetricsText
-                        anchors.left: parent.left
-                        anchors.right: accountCardSumText.left
-                        anchors.rightMargin: Style.space(8)
-                        anchors.verticalCenter: parent.verticalCenter
-                        textFormat: Text.PlainText
-                        text: "Diário " + accountTabBtn.modelData.sessionAvailable + "% · Semanal " + accountTabBtn.modelData.weeklyAvailable + "%"
-                        color: root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                        elide: Text.ElideRight
-                      }
-
-                      Text {
-                        id: accountCardSumText
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        textFormat: Text.PlainText
-                        text: "Soma: " + accountTabBtn.checkStatus.combined + "%"
-                        color: accountTabBtn.meetsThreshold ? root.themeGreen : root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                        font.bold: accountTabBtn.meetsThreshold
-                      }
+                      textFormat: Text.PlainText
+                      text: "Diário " + accountTabBtn.modelData.sessionAvailable + "% · Semanal " + accountTabBtn.modelData.weeklyAvailable + "%"
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
                     }
                   }
 
