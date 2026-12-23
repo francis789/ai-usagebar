@@ -1854,23 +1854,23 @@ Panel {
               fontFamily: root.fontFamily
             }
 
-            Flow {
+            Column {
               id: antigravityAccountTabRow
               visible: root.antigravityEntry && root.antigravityAccountTabs.length > 0
               width: parent.width
-              flow: Flow.LeftToRight
               spacing: Style.space(6)
 
               Repeater {
                 model: root.antigravityAccountTabs
 
-                delegate: Button {
+                delegate: BorderSurface {
                   id: accountTabBtn
                   required property var modelData
                   readonly property bool isCurrentTab: root.activeAccountTab !== null && root.activeAccountTab.id === modelData.id
                   readonly property var typeInfo: modelData.accountTypeInfo || AccountsHistory.accountTypeInfo(modelData)
                   readonly property color badgeColor: root.accountTypeBadgeColor(typeInfo)
                   readonly property var checkStatus: AccountsHistory.accountCheckStatus(modelData, root.antigravityCheckThreshold, root.nowMs)
+                  readonly property bool meetsThreshold: checkStatus.combined > checkStatus.threshold
                   readonly property string checkTooltip: checkStatus.checked
                     ? ("Verificado — soma " + checkStatus.combined + "% > " + checkStatus.threshold + "% e reset diário atingido")
                     : ("Soma " + checkStatus.combined + "% (limite > " + checkStatus.threshold + "%)"
@@ -1878,103 +1878,211 @@ Panel {
                         ? (" · reset " + (checkStatus.targetKind === "session" ? "diário" : "semanal")
                           + (checkStatus.countdownText === "agora" ? " pendente" : " em " + checkStatus.countdownText))
                         : ""))
+                  readonly property string tooltipText: AccountsHistory.displayLabel(modelData)
+                    + " [" + typeInfo.label + "]"
+                    + (modelData.isActive ? " (logada)" : " (deslogada)")
+                    + "\nDiário: " + modelData.sessionAvailable + "% · Semanal: " + modelData.weeklyAvailable + "% · Soma: " + checkStatus.combined + "%"
+                    + "\n" + checkTooltip
+                  readonly property bool hot: accountCardMouse.containsMouse
 
-                  height: Style.spacing.controlHeight
-                  implicitWidth: accountTabRowContent.implicitWidth + Style.spacing.controlPaddingX * 2
-                  width: implicitWidth
-                  text: ""
+                  width: antigravityAccountTabRow.width
+                  implicitHeight: accountCardContent.implicitHeight + Style.space(16)
+                  radius: Style.cornerRadius
+                  color: accountCardMouse.pressed
+                    ? Style.pressedFillFor(root.foreground, Commons.Color.accent)
+                    : isCurrentTab
+                      ? Style.selectedFillFor(root.foreground, Commons.Color.accent)
+                      : hot
+                        ? Style.hoverFillFor(root.foreground, Commons.Color.accent)
+                        : root.alpha(root.foreground, 0.035)
+                  borderSpec: Border.flat(
+                    isCurrentTab
+                      ? root.alpha(Commons.Color.accent, 0.75)
+                      : hot
+                        ? root.alpha(root.foreground, 0.35)
+                        : root.alpha(root.foreground, 0.14),
+                    1
+                  )
+                  Accessible.role: Accessible.Button
                   Accessible.name: AccountsHistory.displayLabel(modelData)
                     + " " + typeInfo.label
-                    + " " + modelData.weeklyAvailable + "%"
+                    + " diário " + modelData.sessionAvailable + "%"
+                    + " semanal " + modelData.weeklyAvailable + "%"
                     + (checkStatus.checked ? " verificado" : (checkStatus.countdownText !== "" ? " reset em " + checkStatus.countdownText : ""))
-                  tooltipText: AccountsHistory.displayLabel(modelData)
-                    + " [" + typeInfo.label + "]"
-                    + " — " + modelData.weeklyAvailable + "% semanal disponível"
-                    + (modelData.isActive ? " (logada)" : " (deslogada)")
-                    + "\n" + checkTooltip
-                  selected: isCurrentTab
-                  bordered: true
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  fontSize: Style.font.caption
-                  verticalPadding: Style.spacing.controlPaddingY
-                  onClicked: root.selectAccountTab(modelData.id)
 
-                  Row {
-                    id: accountTabRowContent
-                    anchors.centerIn: parent
-                    spacing: Style.space(6)
+                  Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
-                    Text {
-                      anchors.verticalCenter: parent.verticalCenter
+                  ToolTip {
+                    visible: accountTabBtn.tooltipText !== "" && accountCardMouse.containsMouse
+                    text: accountTabBtn.tooltipText
+                    delay: 400
+                    padding: 0
+                    background: BorderSurface {
+                      color: Commons.Color.tooltip.background
+                      borderSpec: Border.localOrSurfaceSpec("tooltip", "border", Commons.Color.tooltip.border, Commons.Color.tooltip.border, Math.max(1, Style.normalBorderWidth))
+                      radius: 0
+                    }
+                    contentItem: Text {
                       textFormat: Text.PlainText
-                      text: (accountTabBtn.modelData.isActive ? "● " : "")
-                        + AccountsHistory.shortTabLabel(accountTabBtn.modelData)
-                        + " · " + accountTabBtn.modelData.weeklyAvailable + "%"
-                      color: accountTabBtn.selected
-                        ? Style.selectedStateColor(root.foreground, Commons.Color.accent)
-                        : root.foreground
+                      text: accountTabBtn.tooltipText
+                      color: Commons.Color.tooltip.text
                       font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      font.bold: accountTabBtn.selected
+                      font.pixelSize: Style.font.bodySmall
+                      leftPadding: Style.spacing.controlPaddingX
+                      rightPadding: Style.spacing.controlPaddingX
+                      topPadding: Style.spacing.controlPaddingY
+                      bottomPadding: Style.spacing.controlPaddingY
                     }
+                  }
 
-                    BorderSurface {
-                      anchors.verticalCenter: parent.verticalCenter
-                      implicitWidth: accountTypeBadgeText.implicitWidth + Style.space(8)
-                      implicitHeight: accountTypeBadgeText.implicitHeight + Style.space(2)
-                      radius: Style.space(4)
-                      color: accountTabBtn.typeInfo.isPaid
-                        ? root.alpha(accountTabBtn.badgeColor, 0.22)
-                        : root.alpha(root.foreground, 0.07)
-                      borderSpec: Border.flat(
-                        accountTabBtn.typeInfo.isPaid
-                          ? root.alpha(accountTabBtn.badgeColor, 0.65)
-                          : root.alpha(root.foreground, 0.22),
-                        1
-                      )
+                  Column {
+                    id: accountCardContent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Style.space(10)
+                    anchors.rightMargin: Style.space(10)
+                    spacing: Style.space(5)
 
-                      Text {
-                        id: accountTypeBadgeText
-                        anchors.centerIn: parent
-                        textFormat: Text.PlainText
-                        text: accountTabBtn.typeInfo.label
-                        color: accountTabBtn.badgeColor
-                        font.family: root.fontFamily
-                        font.pixelSize: Math.max(9, Style.font.caption - 1)
-                        font.bold: accountTabBtn.typeInfo.isPaid
+                    Item {
+                      width: parent.width
+                      implicitHeight: Math.max(accountCardTitleRow.implicitHeight, accountCardBadgesRow.implicitHeight)
+
+                      Row {
+                        id: accountCardTitleRow
+                        anchors.left: parent.left
+                        anchors.right: accountCardBadgesRow.left
+                        anchors.rightMargin: Style.space(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Style.space(5)
+
+                        Rectangle {
+                          visible: accountTabBtn.modelData.isActive
+                          anchors.verticalCenter: parent.verticalCenter
+                          width: Style.space(6)
+                          height: Style.space(6)
+                          radius: width / 2
+                          color: root.themeGreen
+                        }
+
+                        Text {
+                          width: Math.max(0, accountCardTitleRow.width - (accountTabBtn.modelData.isActive ? Style.space(11) : 0))
+                          anchors.verticalCenter: parent.verticalCenter
+                          textFormat: Text.PlainText
+                          text: AccountsHistory.displayLabel(accountTabBtn.modelData)
+                          color: accountTabBtn.isCurrentTab
+                            ? Style.selectedStateColor(root.foreground, Commons.Color.accent)
+                            : root.foreground
+                          font.family: root.fontFamily
+                          font.pixelSize: Style.font.bodySmall
+                          font.bold: accountTabBtn.isCurrentTab
+                          elide: Text.ElideRight
+                        }
+                      }
+
+                      Row {
+                        id: accountCardBadgesRow
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Style.space(5)
+
+                        BorderSurface {
+                          anchors.verticalCenter: parent.verticalCenter
+                          implicitWidth: accountTypeBadgeText.implicitWidth + Style.space(8)
+                          implicitHeight: accountTypeBadgeText.implicitHeight + Style.space(3)
+                          radius: Style.space(4)
+                          color: accountTabBtn.typeInfo.isPaid
+                            ? root.alpha(accountTabBtn.badgeColor, 0.22)
+                            : root.alpha(root.foreground, 0.07)
+                          borderSpec: Border.flat(
+                            accountTabBtn.typeInfo.isPaid
+                              ? root.alpha(accountTabBtn.badgeColor, 0.65)
+                              : root.alpha(root.foreground, 0.22),
+                            1
+                          )
+
+                          Text {
+                            id: accountTypeBadgeText
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: accountTabBtn.typeInfo.label
+                            color: accountTabBtn.badgeColor
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(9, Style.font.caption - 1)
+                            font.bold: accountTabBtn.typeInfo.isPaid
+                          }
+                        }
+
+                        BorderSurface {
+                          visible: accountTabBtn.checkStatus.checked || accountTabBtn.checkStatus.countdownText !== ""
+                          anchors.verticalCenter: parent.verticalCenter
+                          implicitWidth: accountCheckBadgeText.implicitWidth + Style.space(8)
+                          implicitHeight: accountCheckBadgeText.implicitHeight + Style.space(3)
+                          radius: Style.space(4)
+                          color: accountTabBtn.checkStatus.checked
+                            ? root.alpha(root.themeGreen, 0.22)
+                            : root.alpha(root.foreground, 0.07)
+                          borderSpec: Border.flat(
+                            accountTabBtn.checkStatus.checked
+                              ? root.alpha(root.themeGreen, 0.65)
+                              : root.alpha(root.foreground, 0.22),
+                            1
+                          )
+
+                          Text {
+                            id: accountCheckBadgeText
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: accountTabBtn.checkStatus.checked
+                              ? "󰄬 OK"
+                              : accountTabBtn.checkStatus.countdownText
+                            color: accountTabBtn.checkStatus.checked ? root.themeGreen : root.dim
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(9, Style.font.caption - 1)
+                            font.bold: accountTabBtn.checkStatus.checked
+                          }
+                        }
                       }
                     }
 
-                    BorderSurface {
-                      visible: accountTabBtn.checkStatus.checked || accountTabBtn.checkStatus.countdownText !== ""
-                      anchors.verticalCenter: parent.verticalCenter
-                      implicitWidth: accountCheckBadgeText.implicitWidth + Style.space(8)
-                      implicitHeight: accountCheckBadgeText.implicitHeight + Style.space(2)
-                      radius: Style.space(4)
-                      color: accountTabBtn.checkStatus.checked
-                        ? root.alpha(root.themeGreen, 0.22)
-                        : root.alpha(root.foreground, 0.07)
-                      borderSpec: Border.flat(
-                        accountTabBtn.checkStatus.checked
-                          ? root.alpha(root.themeGreen, 0.65)
-                          : root.alpha(root.foreground, 0.22),
-                        1
-                      )
+                    Item {
+                      width: parent.width
+                      implicitHeight: Math.max(accountCardMetricsText.implicitHeight, accountCardSumText.implicitHeight)
 
                       Text {
-                        id: accountCheckBadgeText
-                        anchors.centerIn: parent
+                        id: accountCardMetricsText
+                        anchors.left: parent.left
+                        anchors.right: accountCardSumText.left
+                        anchors.rightMargin: Style.space(8)
+                        anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
-                        text: accountTabBtn.checkStatus.checked
-                          ? "󰄬"
-                          : accountTabBtn.checkStatus.countdownText
-                        color: accountTabBtn.checkStatus.checked ? root.themeGreen : root.dim
+                        text: "Diário " + accountTabBtn.modelData.sessionAvailable + "% · Semanal " + accountTabBtn.modelData.weeklyAvailable + "%"
+                        color: root.dim
                         font.family: root.fontFamily
-                        font.pixelSize: Math.max(9, Style.font.caption - 1)
-                        font.bold: accountTabBtn.checkStatus.checked
+                        font.pixelSize: Style.font.caption
+                        elide: Text.ElideRight
+                      }
+
+                      Text {
+                        id: accountCardSumText
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: "Soma: " + accountTabBtn.checkStatus.combined + "%"
+                        color: accountTabBtn.meetsThreshold ? root.themeGreen : root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                        font.bold: accountTabBtn.meetsThreshold
                       }
                     }
+                  }
+
+                  MouseArea {
+                    id: accountCardMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectAccountTab(accountTabBtn.modelData.id)
                   }
                 }
               }
