@@ -462,9 +462,12 @@ function parseResetMs(value) {
   return isFinite(ms) ? ms : Number.POSITIVE_INFINITY
 }
 
-function orderedAccounts(state) {
+function orderedAccounts(state, threshold, nowMs) {
   var current = state && typeof state === "object" ? state : emptyState()
   var activeId = typeof current.activeId === "string" ? current.activeId : ""
+  var limit = normalizeCheckThreshold(threshold)
+  var now = Number(nowMs)
+  if (!isFinite(now)) now = Date.now()
   var map = current.accounts && typeof current.accounts === "object" ? current.accounts : {}
   var keys = Object.keys(map)
   var active = null
@@ -495,20 +498,53 @@ function orderedAccounts(state) {
       weeklyAvailable: weeklyAvailable(rec),
       sessionAvailable: sessionAvailable(rec),
       combinedAvailable: weeklyAvailable(rec) + sessionAvailable(rec),
-      resetMs: parseResetMs(rec.weekly_reset)
+      resetMs: parseResetMs(rec.weekly_reset),
+      sessionResetMs: parseResetMs(rec.session_reset)
     }
     if (item.isActive) active = item
     else others.push(item)
   }
 
-  others.sort(function(a, b) {
-    var aHasWeekly = a.weeklyAvailable > 1
-    var bHasWeekly = b.weeklyAvailable > 1
-    if (aHasWeekly !== bHasWeekly) return aHasWeekly ? -1 : 1
-    if (aHasWeekly && bHasWeekly) {
-      if (a.resetMs !== b.resetMs) return a.resetMs < b.resetMs ? -1 : 1
+  // Encontra o reset diário futuro mais próximo entre as contas inativas.
+  var earliestFutureDailyMs = Number.POSITIVE_INFINITY
+  for (var d = 0; d < others.length; d++) {
+    var sMs = others[d].sessionResetMs
+    if (isFinite(sMs) && sMs > now && sMs < earliestFutureDailyMs) {
+      earliestFutureDailyMs = sMs
     }
-    if (a.combinedAvailable !== b.combinedAvailable) return b.combinedAvailable - a.combinedAvailable
+  }
+
+  function tierFor(item) {
+    // 1. Reset semanal mais próximo que qualquer reset diário futuro (ou já vencido).
+    if (isFinite(item.resetMs)
+      && (item.resetMs <= now || (isFinite(earliestFutureDailyMs) && item.resetMs < earliestFutureDailyMs))) {
+      return 1
+    }
+    // 2. Soma diária + semanal maior que o percentual definido nas configurações.
+    if (item.combinedAvailable > limit) {
+      return 2
+    }
+    // 3. Demais contas ordenadas pelo reset semanal mais próximo.
+    return 3
+  }
+
+  others.sort(function(a, b) {
+    var ta = tierFor(a)
+    var tb = tierFor(b)
+    if (ta !== tb) return ta - tb
+
+    if (ta === 1) {
+      if (a.resetMs !== b.resetMs) return a.resetMs < b.resetMs ? -1 : 1
+      if (a.combinedAvailable !== b.combinedAvailable) return b.combinedAvailable - a.combinedAvailable
+    } else if (ta === 2) {
+      if (a.sessionResetMs !== b.sessionResetMs) return a.sessionResetMs < b.sessionResetMs ? -1 : 1
+      if (a.combinedAvailable !== b.combinedAvailable) return b.combinedAvailable - a.combinedAvailable
+      if (a.resetMs !== b.resetMs) return a.resetMs < b.resetMs ? -1 : 1
+    } else {
+      if (a.resetMs !== b.resetMs) return a.resetMs < b.resetMs ? -1 : 1
+      if (a.combinedAvailable !== b.combinedAvailable) return b.combinedAvailable - a.combinedAvailable
+    }
+
     return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)
   })
 

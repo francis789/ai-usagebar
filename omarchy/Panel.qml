@@ -223,7 +223,7 @@ Panel {
   property string editingAccountTargetId: ""
   property string editingAccountDraft: ""
   property string pendingDeleteAccountId: ""
-  readonly property var antigravityAccountTabs: AccountsHistory.orderedAccounts(accountHistoryState)
+  readonly property var antigravityAccountTabs: AccountsHistory.orderedAccounts(accountHistoryState, root.antigravityCheckThreshold, root.nowMs)
   readonly property var activeAccountTab: {
     var tabs = antigravityAccountTabs
     if (tabs.length === 0) return null

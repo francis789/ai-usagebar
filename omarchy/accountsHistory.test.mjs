@@ -325,4 +325,85 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(sNoResets.countdownText, '');
 }
 
+// orderedAccounts applies the 3-tier rule after the active account:
+// 1. weekly reset earlier than any future daily reset (or already due)
+// 2. combined remaining > threshold, ordered by earliest daily reset then largest sum
+// 3. remaining accounts ordered by earliest weekly reset
+{
+  const now = Date.parse('2026-12-23T16:42:00Z');
+  const state = {
+    version: 1,
+    activeId: 'acct:active',
+    accounts: {
+      'acct:active': {
+        id: 'acct:active',
+        label: 'Active',
+        session_pct: 4,
+        session_reset: '2026-12-23T20:42:00Z',
+        weekly_pct: 100,
+        weekly_reset: '2026-12-25T23:10:00Z',
+      },
+      'acct:weekly-soon': {
+        id: 'acct:weekly-soon',
+        label: 'clubenews05',
+        session_pct: 0,
+        session_reset: '2026-12-21T20:24:58Z',
+        weekly_pct: 99,
+        weekly_reset: '2026-12-23T17:00:22Z', // +0.3h < +0.75h future daily
+      },
+      'acct:tier2-a': {
+        id: 'acct:tier2-a',
+        label: 'tier2-a',
+        session_pct: 20, // 80%
+        session_reset: '2026-12-23T17:30:00Z', // +0.8h
+        weekly_pct: 70, // 30% -> sum 110%
+        weekly_reset: '2026-12-28T11:55:16Z',
+      },
+      'acct:tier2-b': {
+        id: 'acct:tier2-b',
+        label: 'tier2-b',
+        session_pct: 10, // 90%
+        session_reset: '2026-12-23T17:30:00Z', // same daily reset -> higher sum wins
+        weekly_pct: 60, // 40% -> sum 130%
+        weekly_reset: '2026-12-30T12:27:23Z',
+      },
+      'acct:tier2-early': {
+        id: 'acct:tier2-early',
+        label: 'tier2-early',
+        session_pct: 50, // 50%
+        session_reset: '2026-12-23T17:27:23Z', // +0.75h (earliest future daily)
+        weekly_pct: 40, // 60% -> sum 110%
+        weekly_reset: '2026-12-29T12:00:00Z',
+      },
+      'acct:tier3-later': {
+        id: 'acct:tier3-later',
+        label: 'tier3-later',
+        session_pct: 50, // 50%
+        session_reset: '2026-12-22T17:18:45Z',
+        weekly_pct: 90, // 10% -> sum 60% (<= 101)
+        weekly_reset: '2026-12-29T11:35:01Z',
+      },
+      'acct:tier3-sooner': {
+        id: 'acct:tier3-sooner',
+        label: 'tier3-sooner',
+        session_pct: 50, // 50%
+        session_reset: '2026-12-22T17:18:45Z',
+        weekly_pct: 100, // 0% -> sum 50% (<= 101)
+        weekly_reset: '2026-12-27T11:35:01Z',
+      },
+    },
+  };
+
+  const ordered = plain(ctx.orderedAccounts(state, 101, now).map(a => a.label));
+  assert.deepEqual(ordered, [
+    'Active',
+    'clubenews05',
+    'tier2-early',
+    'tier2-b',
+    'tier2-a',
+    'tier3-sooner',
+    'tier3-later',
+  ]);
+}
+
 console.log('AccountsHistory tests passed');
