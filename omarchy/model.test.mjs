@@ -290,7 +290,7 @@ assert.equal(uiLocaleSchema.defaultValue, 'auto');
 assert.equal(manifest.barWidget.defaults.barWindow, 'auto');
 const barWindowSchema = manifest.barWidget.schema.find(row => row.key === 'barWindow');
 assert.equal(barWindowSchema.type, 'enum');
-assert.deepEqual(barWindowSchema.options, ['auto', 'session', 'weekly', 'monthly']);
+assert.deepEqual(barWindowSchema.options, ['auto', 'session', 'weekly', 'monthly', 'both']);
 assert.equal(barWindowSchema.defaultValue, 'auto');
 for (const key of [
   'showCursorModels', 'showCursorOther', 'showCursorOnDemand', 'showCursorCredits',
@@ -2278,8 +2278,8 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.match(panel, /readonly property var valueView:\s*Model\.metricValueView\(row,\s*root\.showAs\)/);
   assert.match(settingsForm, /property string openSection:\s*"display"/);
   assert.match(settingsForm, /function toggleSection\(id\) \{\s*openSection = openSection === id \? "" : id\s*\}/);
-  assert.equal((settingsForm.match(/^    Disclosure \{/gm) || []).length, 9);
-  for (const id of ['display', 'priorities', 'language', 'barWindow', 'showAs', 'metrics', 'primary', 'providers', 'credentials']) {
+  assert.equal((settingsForm.match(/^    Disclosure \{/gm) || []).length, 11);
+  for (const id of ['preset', 'display', 'priorities', 'language', 'barWindow', 'showAs', 'antigravityCheck', 'metrics', 'primary', 'providers', 'credentials']) {
     assert.match(settingsForm, new RegExp(`onToggled: root\\.toggleSection\\("${id}"\\)`), `${id} folds`);
     assert.match(settingsForm, new RegExp(`visible: root\\.openSection === "${id}"`), `${id} body`);
   }
@@ -2291,7 +2291,7 @@ assert.equal(model.cursorPoolOf(null), '');
   // the one custom pointer target (Disclosure) must keep equivalent keyboard
   // activation and visibly claim focus on click.
   const buttons = qmlBlocks(settingsForm, 'Button');
-  assert.equal(buttons.length, 6, 'all settings action buttons are covered');
+  assert.equal(buttons.length, 8, 'all settings action buttons are covered');
   for (const button of buttons)
     assert.match(button, /\bfocusable:\s*true\b/, 'every settings Button is in the tab order');
   const panelActionButtons = qmlBlocks(settingsForm, 'PanelActionButton');
@@ -2589,6 +2589,70 @@ assert.match(panelSource, /icon: root\.urgentPriority \? "󰀦" : "󰉻"/);
   assert.match(panelSource, /baselineOffset: valueFigure\.y \+ valueFigure\.baselineOffset/);
   assert.match(panelSource, /readonly property var valueParts: Model\.valueParts\(valueText\)/);
   assert.match(panelSource, /Accessible\.name: metricRow\.valueText/);
+}
+
+// Saved bar preset parsing, extraction, matching, and UI wiring.
+{
+  const raw = JSON.stringify({
+    id: 'akitaonrails.ai-usagebar',
+    barWindow: 'both',
+    showAntigravityGemini: true,
+    showAntigravityClaudeGpt: false,
+    showAs: 'left',
+  });
+  const parsed = JSON.parse(JSON.stringify(model.parseBarPreset(raw)));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.id, 'akitaonrails.ai-usagebar');
+  assert.deepEqual(parsed.values, {
+    barWindow: 'both',
+    showAntigravityGemini: true,
+    showAntigravityClaudeGpt: false,
+    showAs: 'left',
+  });
+
+  assert.equal(model.parseBarPreset('').ok, false);
+  assert.equal(model.parseBarPreset('[]').ok, false);
+  assert.equal(model.parseBarPreset('{"id":"akitaonrails.ai-usagebar"}').ok, false);
+
+  const defaults = {
+    barWindow: 'auto',
+    showAntigravityGemini: true,
+    showAntigravityClaudeGpt: true,
+    showAs: 'used',
+  };
+  assert.equal(model.barPresetMatches({id: 'akitaonrails.ai-usagebar'}, parsed.values, defaults), false);
+  assert.equal(
+    model.barPresetMatches(
+      {id: 'akitaonrails.ai-usagebar', barWindow: 'both', showAntigravityClaudeGpt: false, showAs: 'left'},
+      parsed.values,
+      defaults,
+    ),
+    true,
+  );
+
+  const extracted = JSON.parse(
+    JSON.stringify(
+      model.extractBarPreset(
+        {id: 'akitaonrails.ai-usagebar', lastSelectedEntryId: 'antigravity', showProvider: true},
+        'akitaonrails.ai-usagebar',
+        {barWindow: 'both', showAntigravityGemini: true, showAntigravityClaudeGpt: false, showAs: 'left'},
+      ),
+    ),
+  );
+  assert.equal(extracted.lastSelectedEntryId, undefined);
+  assert.equal(extracted.showProvider, true);
+  assert.equal(extracted.barWindow, 'both');
+  assert.equal(extracted.showAs, 'left');
+
+  assert.match(panelSource, /id: barPresetFile/);
+  assert.match(panelSource, /function applyBarPreset\(\)/);
+  assert.match(panelSource, /function saveBarPreset\(\)/);
+  assert.match(panelSource, /id: presetDriftBanner/);
+  assert.match(settingsViewSource, /signal applyPresetRequested\(\)/);
+  assert.match(settingsViewSource, /signal savePresetRequested\(\)/);
+  for (const locale of ['en', 'ru', 'pt-BR', 'ko', 'es'])
+    for (const key of ['section.preset', 'preset.apply', 'preset.save', 'preset.drifted_notice'])
+      assert.notEqual(i18n.t(locale, key), key, `${locale} ${key}`);
 }
 
 console.log('Omarchy model tests passed');

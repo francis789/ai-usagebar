@@ -2064,3 +2064,99 @@ function valueParts(text) {
   if (!match) return { prefix: "", figure: value, unit: "", suffix: "" }
   return { prefix: match[1], figure: match[2], unit: "%", suffix: match[3] }
 }
+
+function isPlainPresetValue(value) {
+  return value === true || value === false || typeof value === "string"
+    || (typeof value === "number" && isFinite(value))
+}
+
+/**
+ * Parses a saved bar preset JSON file into safe widget override values.
+ * @param {string} rawText Raw JSON text from presets/ai-usagebar.json.
+ * @returns {{ok: boolean, id: string, values: Object}}
+ */
+function parseBarPreset(rawText) {
+  var text = String(rawText === undefined || rawText === null ? "" : rawText).trim()
+  if (text === "") return { ok: false, id: "", values: {} }
+  try {
+    var parsed = JSON.parse(text)
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return { ok: false, id: "", values: {} }
+    var values = {}
+    var keys = Object.keys(parsed)
+    var count = 0
+    for (var i = 0; i < keys.length && count < 48; i++) {
+      var key = cleanText(keys[i], 80).trim()
+      if (key === "" || key === "id" || UNSAFE_KEYS.indexOf(key) >= 0) continue
+      var val = parsed[keys[i]]
+      if (isPlainPresetValue(val) || Array.isArray(val)) {
+        values[key] = val
+        count++
+      }
+    }
+    var id = cleanText(parsed.id || "akitaonrails.ai-usagebar", 180).trim() || "akitaonrails.ai-usagebar"
+    return { ok: count > 0, id: id, values: values }
+  } catch (e) {
+    return { ok: false, id: "", values: {} }
+  }
+}
+
+/**
+ * Extracts a clean bar preset object from the active widget settings and baseline keys.
+ * @param {*} settings Raw widget settings object from shell.json.
+ * @param {string} moduleName Widget module id.
+ * @param {Object} baseline Core display keys to always persist explicitly.
+ * @returns {Object}
+ */
+function extractBarPreset(settings, moduleName, baseline) {
+  var id = cleanText(moduleName, 180).trim() || "akitaonrails.ai-usagebar"
+  var out = { id: id }
+  var current = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {}
+  var keys = Object.keys(current)
+  for (var i = 0; i < keys.length; i++) {
+    var key = cleanText(keys[i], 80).trim()
+    if (key === "" || key === "id" || key === "lastSelectedEntryId" || UNSAFE_KEYS.indexOf(key) >= 0)
+      continue
+    var val = current[keys[i]]
+    if (isPlainPresetValue(val) || Array.isArray(val)) out[key] = val
+  }
+  if (baseline && typeof baseline === "object" && !Array.isArray(baseline)) {
+    var baseKeys = Object.keys(baseline)
+    for (var j = 0; j < baseKeys.length; j++) {
+      var bKey = cleanText(baseKeys[j], 80).trim()
+      if (bKey === "" || bKey === "id" || UNSAFE_KEYS.indexOf(bKey) >= 0) continue
+      out[bKey] = baseline[baseKeys[j]]
+    }
+  }
+  return out
+}
+
+/**
+ * Checks whether the current effective widget settings match every key in a saved preset.
+ * @param {*} settings Raw widget settings object from shell.json.
+ * @param {Object} presetValues Map of key -> expected value from parseBarPreset.
+ * @param {Object} effectiveDefaults Effective values currently active on the widget.
+ * @returns {boolean}
+ */
+function barPresetMatches(settings, presetValues, effectiveDefaults) {
+  if (!presetValues || typeof presetValues !== "object") return false
+  var keys = Object.keys(presetValues)
+  if (keys.length === 0) return false
+  var current = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {}
+  var fallback = effectiveDefaults && typeof effectiveDefaults === "object" ? effectiveDefaults : {}
+  for (var i = 0; i < keys.length; i++) {
+    var key = keys[i]
+    var expected = presetValues[key]
+    var actual = hasOwn(current, key) ? current[key] : fallback[key]
+    if (Array.isArray(expected) || Array.isArray(actual)) {
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) return false
+    } else if (actual !== expected) {
+      return false
+    }
+  }
+  return true
+}
+
+function serializeBarPreset(preset) {
+  return JSON.stringify(preset || { id: "akitaonrails.ai-usagebar" }, null, 2) + "\n"
+}

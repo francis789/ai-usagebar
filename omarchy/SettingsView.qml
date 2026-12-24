@@ -43,7 +43,11 @@ Column {
   property int antigravityCheckThreshold: 101
   property bool brandIcons: true
   property bool tabNames: false
+  property bool hasSavedPreset: false
+  property bool presetDrifted: false
   signal tabNamesRequested(bool enabled)
+  signal applyPresetRequested()
+  signal savePresetRequested()
   // The executable for `settings show`/`settings apply` (Panel.reportBinary).
   property string binaryPath: "ai-usagebar"
   property var barProviderChoices: []
@@ -334,6 +338,69 @@ Column {
       font.family: root.fontFamily
       font.pixelSize: Style.font.body
       horizontalAlignment: Text.AlignHCenter
+    }
+  }
+
+  Column {
+    visible: !root.loading
+    width: parent.width
+    spacing: Style.space(8)
+
+    Disclosure {
+      text: root.tr("section.preset")
+      badge: root.hasSavedPreset
+        ? (root.presetDrifted ? root.tr("preset.badge.drifted") : root.tr("preset.badge.in_sync"))
+        : root.tr("preset.badge.none")
+      expanded: root.openSection === "preset"
+      onToggled: root.toggleSection("preset")
+    }
+    Column {
+      visible: root.openSection === "preset"
+      width: parent.width
+      spacing: Style.space(8)
+
+      Text {
+        width: parent.width
+        text: root.tr("preset.help")
+        textFormat: Text.PlainText
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+      Flow {
+        width: parent.width
+        spacing: Style.space(8)
+
+        Button {
+          text: root.tr("preset.apply")
+          iconText: "󰁯"
+          bordered: true
+          focusable: true
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          fontSize: Style.font.bodySmall
+          enabled: root.hasSavedPreset && !root.saving
+          onClicked: {
+            root.applyPresetRequested()
+            root.statusText = root.tr("status.preset_applied")
+          }
+        }
+        Button {
+          text: root.tr("preset.save")
+          iconText: "󰆓"
+          bordered: true
+          focusable: true
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          fontSize: Style.font.bodySmall
+          enabled: !root.saving
+          onClicked: {
+            root.savePresetRequested()
+            root.statusText = root.tr("status.preset_saved")
+          }
+        }
+      }
     }
   }
 

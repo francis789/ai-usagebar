@@ -215,6 +215,43 @@ Panel {
       cursorPoolFlags(),
       antigravityPoolFlags()).sections) : []
   readonly property string homeDir: Quickshell.env("HOME") || ""
+  readonly property string xdgConfigHome: Quickshell.env("XDG_CONFIG_HOME")
+    || (homeDir !== "" ? homeDir + "/.config" : "")
+  readonly property string presetFilePath: xdgConfigHome !== ""
+    ? xdgConfigHome + "/omarchy/presets/ai-usagebar.json" : ""
+  property string savedPresetRaw: ""
+  readonly property var parsedPreset: Model.parseBarPreset(savedPresetRaw)
+  readonly property bool hasSavedPreset: parsedPreset.ok
+  readonly property var effectiveSettingsSnapshot: ({
+    provider: configuredProvider,
+    refreshIntervalSec: refreshIntervalSec,
+    showValue: showValue,
+    brandIcons: brandIcons,
+    tabNames: tabNamesSetting,
+    showProvider: showProvider,
+    colorCodeUsage: colorCodeUsage,
+    brandColors: brandColors,
+    paceMarker: paceMarker,
+    showAll: showAll,
+    uiLocale: uiLocaleSetting,
+    barWindow: barWindow,
+    showAs: showAs,
+    showCursorModels: showCursorModels,
+    showCursorOther: showCursorOther,
+    showCursorOnDemand: showCursorOnDemand,
+    showCursorCredits: showCursorCredits,
+    showAntigravityGemini: showAntigravityGemini,
+    showAntigravityClaudeGpt: showAntigravityClaudeGpt,
+    antigravityCheckThreshold: antigravityCheckThreshold,
+    showPriorities: showPriorities,
+    showPriorityShortcut: showPriorityShortcut,
+    recentHours: recentHours,
+    priorityAlert: priorityAlert,
+    alertUnusedPercent: alertUnusedPercent,
+    alertHours: alertHours
+  })
+  readonly property bool presetDrifted: hasSavedPreset
+    && !Model.barPresetMatches(root.settings, parsedPreset.values, effectiveSettingsSnapshot)
   property bool accountHistoryLoaded: false
   property string pendingAntigravityCacheText: ""
   property var accountHistoryState: AccountsHistory.emptyState()
@@ -437,6 +474,17 @@ Panel {
   }
 
   FileView {
+    id: barPresetFile
+    path: root.presetFilePath
+    watchChanges: true
+    printErrors: false
+    atomicWrites: true
+    onLoaded: root.savedPresetRaw = text()
+    onFileChanged: reload()
+    onLoadFailed: root.savedPresetRaw = ""
+  }
+
+  FileView {
     id: antigravityHistoryFile
     path: root.homeDir !== "" ? root.homeDir + "/.cache/ai-usagebar/antigravity/accounts-history.json" : ""
     printErrors: false
@@ -599,6 +647,25 @@ Panel {
     if (!target) return
     if (!Model.canToggleMetric(target, hiddenMetrics, key)) return
     persistWidgetSettings({ hiddenMetrics: Model.toggleMetricChoice(hiddenMetrics, target, key) })
+  }
+
+  function applyBarPreset() {
+    if (!parsedPreset.ok) return false
+    return persistWidgetSettings(parsedPreset.values)
+  }
+
+  function saveBarPreset() {
+    if (presetFilePath === "") return false
+    var preset = Model.extractBarPreset(root.settings, root.moduleName, {
+      barWindow: root.barWindow,
+      showAntigravityGemini: root.showAntigravityGemini,
+      showAntigravityClaudeGpt: root.showAntigravityClaudeGpt,
+      showAs: root.showAs
+    })
+    var serialized = Model.serializeBarPreset(preset)
+    savedPresetRaw = serialized
+    barPresetFile.setText(serialized)
+    return true
   }
 
   function isCursorEntry(item) {
@@ -1605,10 +1672,14 @@ Panel {
             antigravityCheckThreshold: root.antigravityCheckThreshold
             brandIcons: root.brandIcons
             tabNames: root.tabNamesSetting
+            hasSavedPreset: root.hasSavedPreset
+            presetDrifted: root.presetDrifted
             barProviderChoices: root.barProviderChoices
             onBarProviderToggleRequested: function(entryId) { root.toggleBarProvider(entryId) }
             metricEntries: root.metricEntries
             onSaved: root.startRefresh()
+            onApplyPresetRequested: root.applyBarPreset()
+            onSavePresetRequested: root.saveBarPreset()
             onShowValueRequested: function(enabled) { root.setShowValue(enabled) }
             onShowProviderRequested: function(enabled) { root.setShowProvider(enabled) }
             onShowAllRequested: function(enabled) { root.setShowAll(enabled) }
@@ -1814,6 +1885,62 @@ Panel {
             fontFamily: root.fontFamily
             onCopyRequested: function(command) { root.copyToClipboard(command) }
             onRetryRequested: root.refresh()
+          }
+
+          BorderSurface {
+            id: presetDriftBanner
+            visible: !root.settingsOpen && !root.priorityOpen && root.presetDrifted
+            width: parent.width
+            implicitHeight: presetDriftCol.implicitHeight + Style.spacing.lg * 2
+            color: root.alpha(Commons.Color.accent, 0.08)
+            borderSpec: Border.flat(root.alpha(Commons.Color.accent, 0.45), 1)
+            radius: Style.cornerRadius
+
+            Column {
+              id: presetDriftCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(12)
+              anchors.rightMargin: Style.space(12)
+              spacing: Style.space(8)
+
+              Text {
+                width: parent.width
+                text: root.tr("preset.drifted_notice")
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+
+              Flow {
+                width: parent.width
+                spacing: Style.space(8)
+
+                Button {
+                  text: root.tr("preset.apply")
+                  iconText: "󰁯"
+                  bordered: true
+                  focusable: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  onClicked: root.applyBarPreset()
+                }
+                Button {
+                  text: root.tr("preset.save")
+                  iconText: "󰆓"
+                  bordered: true
+                  focusable: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  onClicked: root.saveBarPreset()
+                }
+              }
+            }
           }
 
           Column {
