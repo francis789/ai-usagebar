@@ -2511,7 +2511,7 @@ Panel {
 
                     Item {
                       width: parent.width
-                      implicitHeight: Math.max(accountCardMetricsText.implicitHeight, accountLinkActionBtn.visible ? accountLinkActionBtn.implicitHeight : 0)
+                      implicitHeight: Math.max(accountCardMetricsText.implicitHeight, accountLinkActionBtn.visible ? Math.max(accountLinkActionBtn.implicitHeight, accountLinkActionBtn.height) : 0)
 
                       Text {
                         id: accountCardMetricsText
