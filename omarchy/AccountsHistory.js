@@ -27,6 +27,15 @@ function formatCountdown(remainingMs) {
   return Math.max(1, minutes) + "m"
 }
 
+function formatDailyCountdown(remainingMs) {
+  if (!isFinite(remainingMs) || remainingMs <= 0) return "agora"
+  var totalMinutes = Math.floor(remainingMs / 60000)
+  var totalHours = Math.floor(totalMinutes / 60)
+  var minutes = totalMinutes % 60
+  if (totalHours > 0) return totalHours + "h " + minutes + "m"
+  return Math.max(1, minutes) + "m"
+}
+
 function accountCheckStatus(record, threshold, nowMs) {
   var limit = normalizeCheckThreshold(threshold)
   var now = Number(nowMs)
@@ -104,7 +113,7 @@ function dailyResetCountdown(record, nowMs) {
   }
   return {
     visible: true,
-    text: formatCountdown(sessionResetMs - now),
+    text: formatDailyCountdown(sessionResetMs - now),
     resetAt: record.session_reset || null
   }
 }

@@ -466,7 +466,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
   };
   assert.deepEqual(plain(ctx.dailyResetCountdown(futureRec, now)), {
     visible: true,
-    text: '2h',
+    text: '2h 35m',
     resetAt: '2026-12-25T21:29:56+00:00',
   });
   assert.deepEqual(plain(ctx.weeklyResetCountdown(futureRec, now)), {
@@ -474,6 +474,11 @@ const plain = value => JSON.parse(JSON.stringify(value));
     text: '1d 16h',
     resetAt: '2026-12-27T11:35:01+00:00',
   });
+
+  // Less than 1 hour shows only minutes; exact hour shows 0m.
+  assert.equal(ctx.dailyResetCountdown({ session_reset: '2026-12-25T19:39:00+00:00', resetLocal: false }, now).text, '45m');
+  assert.equal(ctx.dailyResetCountdown({ session_reset: '2026-12-25T18:54:20+00:00', resetLocal: false }, now).text, '1m');
+  assert.equal(ctx.dailyResetCountdown({ session_reset: '2026-12-25T20:54:00+00:00', resetLocal: false }, now).text, '2h 0m');
 
   // Past session_reset hides daily badge; past weekly_reset keeps "agora".
   const pastRec = {
