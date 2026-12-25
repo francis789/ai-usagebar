@@ -2533,12 +2533,17 @@ Panel {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         height: Style.spacing.controlHeight - Style.space(6)
-                        text: accountTabBtn.modelData.isActive ? "Desvincular" : "Vincular à atual"
+                        text: accountTabBtn.modelData.isActive ? "ON" : "OFF"
                         tooltipText: accountTabBtn.modelData.isActive
-                          ? "Desvincular a sessão atual e restaurar os dados anteriores desta conta."
-                          : "Vincular a sessão atual do Antigravity a esta conta."
+                          ? "Vinculada à sessão atual. Clique para desvincular e restaurar os dados anteriores."
+                          : "Não vinculada. Clique para vincular à sessão atual do Antigravity."
+                        Accessible.name: accountTabBtn.modelData.isActive
+                          ? "Vinculada à conta atual (ON)"
+                          : "Não vinculada à conta atual (OFF)"
                         bordered: true
-                        foreground: accountTabBtn.modelData.isActive ? root.dim : Commons.Color.accent
+                        selected: accountTabBtn.modelData.isActive
+                        accent: accountTabBtn.modelData.isActive ? root.themeGreen : Commons.Color.accent
+                        foreground: accountTabBtn.modelData.isActive ? root.themeGreen : root.dim
                         fontFamily: root.fontFamily
                         fontSize: Math.max(9, Style.font.caption - 1)
                         verticalPadding: Style.space(1)
