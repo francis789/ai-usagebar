@@ -3,6 +3,7 @@
 var SESSION_WINDOW_SECS = 18000
 var WEEKLY_WINDOW_SECS = 604800
 var MAX_ALIASES = 20
+var MAX_REJECTED_AUTO_LINKS = 20
 var DEFAULT_CHECK_THRESHOLD = 101
 
 function normalizeCheckThreshold(value) {
@@ -109,8 +110,70 @@ function emptyState() {
   return {
     version: 1,
     activeId: "",
+    activeLinkBackup: null,
+    rejectedAutoLinks: {},
     accounts: {}
   }
+}
+
+function cloneRecord(v, fallbackId) {
+  if (!v || typeof v !== "object") return null
+  var canonicalId = typeof v.id === "string" && v.id !== "" ? v.id : String(fallbackId || "")
+  return {
+    id: canonicalId,
+    aliases: normalizeAliases(v.aliases, canonicalId),
+    label: typeof v.label === "string" ? v.label : "",
+    plan: typeof v.plan === "string" ? v.plan : "Antigravity",
+    accountType: typeof v.accountType === "string" ? v.accountType : "",
+    session_pct: clampPercent(v.session_pct),
+    session_reset: v.session_reset || null,
+    weekly_pct: clampPercent(v.weekly_pct),
+    weekly_reset: v.weekly_reset || null,
+    tp_session_pct: clampPercent(v.tp_session_pct),
+    tp_session_reset: v.tp_session_reset || null,
+    tp_weekly_pct: clampPercent(v.tp_weekly_pct),
+    tp_weekly_reset: v.tp_weekly_reset || null,
+    resetLocal: v.resetLocal === true,
+    updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : ""
+  }
+}
+
+function normalizeBackup(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var cacheId = typeof raw.cacheId === "string" ? raw.cacheId.trim() : ""
+  var accountId = typeof raw.accountId === "string" ? raw.accountId.trim() : ""
+  if (cacheId === "" || accountId === "") return null
+  var prev = raw.previousRecord && typeof raw.previousRecord === "object"
+    ? cloneRecord(raw.previousRecord, accountId)
+    : null
+  return {
+    cacheId: cacheId,
+    accountId: accountId,
+    wasCreated: raw.wasCreated === true,
+    addedAlias: raw.addedAlias === true,
+    previousRecord: prev
+  }
+}
+
+function cloneRejectedAutoLinks(raw) {
+  var out = {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out
+  var keys = Object.keys(raw)
+  for (var i = 0; i < keys.length && Object.keys(out).length < MAX_REJECTED_AUTO_LINKS; i++) {
+    var cacheKey = String(keys[i] || "").trim()
+    var list = raw[keys[i]]
+    if (cacheKey === "" || !Array.isArray(list)) continue
+    var cleaned = []
+    var seen = {}
+    for (var j = 0; j < list.length && cleaned.length < MAX_ALIASES; j++) {
+      var acctId = typeof list[j] === "string" ? list[j].trim() : ""
+      if (acctId === "" || seen[acctId]) continue
+      seen[acctId] = true
+      cleaned.push(acctId)
+    }
+    if (cleaned.length > 0) out[cacheKey] = cleaned
+  }
+  return out
 }
 
 function parseState(rawText) {
@@ -120,6 +183,8 @@ function parseState(rawText) {
     var parsed = JSON.parse(rawText)
     if (!parsed || typeof parsed !== "object") return base
     if (typeof parsed.activeId === "string") base.activeId = parsed.activeId
+    base.activeLinkBackup = normalizeBackup(parsed.activeLinkBackup)
+    base.rejectedAutoLinks = cloneRejectedAutoLinks(parsed.rejectedAutoLinks)
     if (parsed.accounts && typeof parsed.accounts === "object" && !Array.isArray(parsed.accounts)) {
       base.accounts = parsed.accounts
     }
@@ -135,6 +200,7 @@ function serializeState(state) {
 
 function shortAccountId(id) {
   var text = String(id || "").trim()
+  if (text.indexOf("unlinked:") === 0) text = text.slice(9)
   if (text.indexOf("acct:") === 0) text = text.slice(5)
   if (text.length > 8) return text.slice(0, 8)
   return text || "conta"
@@ -256,16 +322,18 @@ function findAccountIdByAlias(accounts, rawId) {
   return ""
 }
 
-function findUniqueAccountIdByWeeklyReset(accounts, cache) {
+function findUniqueAccountIdByWeeklyReset(accounts, cache, rejectedAccountIds) {
   if (!accounts || typeof accounts !== "object" || !cache || typeof cache !== "object") return ""
   var cacheWeeklyPct = clampPercent(cache.weekly_pct)
   if (cacheWeeklyPct <= 0) return ""
   var cacheResetMs = parseResetMs(cache.weekly_reset)
   if (!isFinite(cacheResetMs)) return ""
+  var rejected = Array.isArray(rejectedAccountIds) ? rejectedAccountIds : []
   var keys = Object.keys(accounts)
   var matches = []
   for (var i = 0; i < keys.length; i++) {
     var k = keys[i]
+    if (rejected.indexOf(k) !== -1) continue
     var rec = accounts[k]
     if (!rec || typeof rec !== "object") continue
     if (rec.resetLocal === true) continue
@@ -281,60 +349,44 @@ function cloneAccounts(map) {
   var keys = Object.keys(map)
   for (var i = 0; i < keys.length; i++) {
     var k = keys[i]
-    var v = map[k]
-    if (!v || typeof v !== "object") continue
-    var canonicalId = typeof v.id === "string" && v.id !== "" ? v.id : k
-    out[k] = {
-      id: canonicalId,
-      aliases: normalizeAliases(v.aliases, canonicalId),
-      label: typeof v.label === "string" ? v.label : "",
-      plan: typeof v.plan === "string" ? v.plan : "Antigravity",
-      accountType: typeof v.accountType === "string" ? v.accountType : "",
-      session_pct: clampPercent(v.session_pct),
-      session_reset: v.session_reset || null,
-      weekly_pct: clampPercent(v.weekly_pct),
-      weekly_reset: v.weekly_reset || null,
-      tp_session_pct: clampPercent(v.tp_session_pct),
-      tp_session_reset: v.tp_session_reset || null,
-      tp_weekly_pct: clampPercent(v.tp_weekly_pct),
-      tp_weekly_reset: v.tp_weekly_reset || null,
-      resetLocal: v.resetLocal === true,
-      updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : ""
-    }
+    var cloned = cloneRecord(map[k], k)
+    if (cloned) out[k] = cloned
   }
   return out
 }
 
-function mergeActiveSnapshot(state, cacheRawText, nowIso) {
-  var current = state && typeof state === "object" ? state : emptyState()
-  if (!cacheRawText || typeof cacheRawText !== "string") return { state: current, changed: false }
+function parseCacheSnapshot(cacheRawText) {
+  if (!cacheRawText || typeof cacheRawText !== "string") {
+    return { valid: false, cacheId: "", snapshot: null }
+  }
   var cache = null
   try {
     cache = JSON.parse(cacheRawText)
   } catch (e) {
-    return { state: current, changed: false }
+    return { valid: false, cacheId: "", snapshot: null }
   }
-  if (!cache || typeof cache !== "object") return { state: current, changed: false }
+  if (!cache || typeof cache !== "object") {
+    return { valid: false, cacheId: "", snapshot: null }
+  }
+  var hasMetrics = cache.session_pct !== undefined
+    || cache.weekly_pct !== undefined
+    || cache.tp_session_pct !== undefined
+    || cache.tp_weekly_pct !== undefined
+  if (!hasMetrics) {
+    return { valid: false, cacheId: "", snapshot: null }
+  }
   var cacheId = typeof cache.account === "string" ? cache.account.trim() : ""
-  if (cacheId === "") return { state: current, changed: false }
+  return { valid: true, cacheId: cacheId, snapshot: cache }
+}
 
-  var accounts = cloneAccounts(current.accounts)
-  var matchedId = findAccountIdByAlias(accounts, cacheId)
-  var matchedByReset = false
-  if (matchedId === "") {
-    matchedId = findUniqueAccountIdByWeeklyReset(accounts, cache)
-    matchedByReset = matchedId !== ""
-  }
-
-  var canonicalId = matchedId !== "" ? matchedId : cacheId
-  var prev = matchedId !== "" ? accounts[matchedId] : null
-  var prevAliases = prev ? normalizeAliases(prev.aliases, prev.id || canonicalId) : []
-  var nextAliases = cacheId !== canonicalId
-    ? normalizeAliases(prevAliases.concat([cacheId]), prev ? (prev.id || canonicalId) : canonicalId)
+function applySnapshotToRecord(prev, canonicalId, cacheId, cache, nowIso) {
+  var baseId = prev && prev.id ? prev.id : canonicalId
+  var prevAliases = prev ? normalizeAliases(prev.aliases, baseId) : []
+  var nextAliases = (cacheId !== "" && cacheId !== baseId)
+    ? normalizeAliases(prevAliases.concat([cacheId]), baseId)
     : prevAliases
-
-  var next = {
-    id: prev ? (prev.id || canonicalId) : canonicalId,
+  return {
+    id: baseId,
     aliases: nextAliases,
     label: prev ? prev.label : "",
     plan: typeof cache.plan === "string" && cache.plan !== "" ? cache.plan : (prev ? prev.plan : "Antigravity"),
@@ -350,11 +402,139 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     resetLocal: false,
     updatedAt: typeof nowIso === "string" ? nowIso : (prev ? prev.updatedAt : "")
   }
+}
 
-  var changed = current.activeId !== canonicalId
+function uniqueUnlinkedKey(accounts, baseId) {
+  var candidate = "unlinked:" + String(baseId || "acct").replace(/^unlinked:/, "")
+  if (!accounts[candidate]) return candidate
+  var n = 2
+  while (accounts[candidate + "-" + n]) n++
+  return candidate + "-" + n
+}
+
+function rollbackBackup(accounts, rawBackup, cacheId, targetId) {
+  var backup = normalizeBackup(rawBackup)
+  var survivingKey = ""
+  if (backup && (cacheId === "" || backup.cacheId === cacheId) && backup.accountId !== targetId && accounts[backup.accountId]) {
+    if (backup.wasCreated) {
+      delete accounts[backup.accountId]
+    } else if (backup.previousRecord) {
+      accounts[backup.accountId] = cloneRecord(backup.previousRecord, backup.accountId)
+      survivingKey = backup.accountId
+    }
+  }
+  if (cacheId !== "") {
+    var keys = Object.keys(accounts)
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i]
+      if (k === targetId) continue
+      var rec = accounts[k]
+      if (!rec || typeof rec !== "object") continue
+      if (Array.isArray(rec.aliases) && rec.aliases.indexOf(cacheId) !== -1) {
+        rec.aliases = rec.aliases.filter(function(a) { return a !== cacheId })
+      }
+      if (rec.id === cacheId || k === cacheId) {
+        var newId = rec.aliases.length > 0 ? rec.aliases.shift() : uniqueUnlinkedKey(accounts, cacheId)
+        rec.id = newId
+        rec.aliases = normalizeAliases(rec.aliases, newId)
+        delete accounts[k]
+        accounts[newId] = rec
+        if (backup && k === backup.accountId) survivingKey = newId
+      }
+    }
+  }
+  return survivingKey
+}
+
+function addRejectedAutoLink(rejectedMap, cacheId, accountId) {
+  var out = cloneRejectedAutoLinks(rejectedMap)
+  if (!cacheId || !accountId) return out
+  var list = Array.isArray(out[cacheId]) ? out[cacheId].slice() : []
+  if (list.indexOf(accountId) === -1 && list.length < MAX_ALIASES) {
+    list.push(accountId)
+  }
+  out[cacheId] = list
+  return out
+}
+
+function removeRejectedAutoLink(rejectedMap, cacheId, accountId) {
+  var out = cloneRejectedAutoLinks(rejectedMap)
+  if (!cacheId || !out[cacheId]) return out
+  if (!accountId) {
+    delete out[cacheId]
+    return out
+  }
+  var filtered = out[cacheId].filter(function(id) { return id !== accountId })
+  if (filtered.length > 0) out[cacheId] = filtered
+  else delete out[cacheId]
+  return out
+}
+
+function mergeActiveSnapshot(state, cacheRawText, nowIso) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var parsed = parseCacheSnapshot(cacheRawText)
+  if (!parsed.valid) {
+    return {
+      state: current,
+      changed: false,
+      identified: (current.activeId || "") !== "",
+      cacheId: "",
+      snapshot: null
+    }
+  }
+  var cacheId = parsed.cacheId
+  var cache = parsed.snapshot
+  var accounts = cloneAccounts(current.accounts)
+  var rejectedMap = cloneRejectedAutoLinks(current.rejectedAutoLinks)
+  var matchedId = ""
+  var matchedByReset = false
+
+  if (cacheId !== "") {
+    matchedId = findAccountIdByAlias(accounts, cacheId)
+    if (matchedId === "") {
+      matchedId = findUniqueAccountIdByWeeklyReset(accounts, cache, rejectedMap[cacheId] || [])
+      matchedByReset = matchedId !== ""
+    }
+  }
+
+  if (matchedId === "") {
+    var prevBackup = normalizeBackup(current.activeLinkBackup)
+    var changedUnidentified = (current.activeId || "") !== "" || prevBackup !== null
+    return {
+      state: {
+        version: 1,
+        activeId: "",
+        activeLinkBackup: null,
+        rejectedAutoLinks: rejectedMap,
+        accounts: accounts
+      },
+      changed: changedUnidentified,
+      identified: false,
+      cacheId: cacheId,
+      snapshot: cache
+    }
+  }
+
+  var prev = accounts[matchedId]
+  var existingBackup = normalizeBackup(current.activeLinkBackup)
+  var nextBackup = null
+  if (existingBackup && existingBackup.cacheId === cacheId && existingBackup.accountId === matchedId) {
+    nextBackup = existingBackup
+  } else if (prev && (matchedByReset || (current.activeId || "") !== matchedId)) {
+    nextBackup = {
+      cacheId: cacheId,
+      accountId: matchedId,
+      wasCreated: false,
+      addedAlias: matchedByReset,
+      previousRecord: cloneRecord(prev, matchedId)
+    }
+  }
+
+  var next = applySnapshotToRecord(prev, matchedId, cacheId, cache, nowIso)
+  var changed = current.activeId !== matchedId
     || !prev
     || matchedByReset
-    || prevAliases.length !== nextAliases.length
+    || prev.aliases.length !== next.aliases.length
     || prev.session_pct !== next.session_pct
     || prev.session_reset !== next.session_reset
     || prev.weekly_pct !== next.weekly_pct
@@ -364,15 +544,138 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     || prev.tp_weekly_pct !== next.tp_weekly_pct
     || prev.tp_weekly_reset !== next.tp_weekly_reset
     || prev.resetLocal !== false
+    || JSON.stringify(existingBackup) !== JSON.stringify(nextBackup)
 
-  accounts[canonicalId] = next
+  accounts[matchedId] = next
   return {
     state: {
       version: 1,
-      activeId: canonicalId,
+      activeId: matchedId,
+      activeLinkBackup: nextBackup,
+      rejectedAutoLinks: rejectedMap,
       accounts: accounts
     },
-    changed: changed
+    changed: changed,
+    identified: true,
+    activeId: matchedId,
+    cacheId: cacheId,
+    snapshot: cache
+  }
+}
+
+function addNewAccountFromSnapshot(state, cacheRawText, nowIso, customLabel) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var parsed = parseCacheSnapshot(cacheRawText)
+  if (!parsed.valid) return { state: current, changed: false, activeId: "" }
+
+  var cacheId = parsed.cacheId
+  var cache = parsed.snapshot
+  var accounts = cloneAccounts(current.accounts)
+  var rejectedMap = removeRejectedAutoLink(current.rejectedAutoLinks, cacheId, "")
+  if (cacheId !== "") {
+    rollbackBackup(accounts, current.activeLinkBackup, cacheId, "")
+  }
+
+  var newId = (cacheId !== "" && !accounts[cacheId]) ? cacheId : ("manual:" + Date.now())
+  while (accounts[newId]) newId = newId + "-new"
+
+  var record = applySnapshotToRecord(null, newId, "", cache, nowIso)
+  record.label = String(customLabel || "").trim().slice(0, 120)
+  accounts[newId] = record
+
+  var backup = {
+    cacheId: cacheId !== "" ? cacheId : newId,
+    accountId: newId,
+    wasCreated: true,
+    addedAlias: false,
+    previousRecord: null
+  }
+
+  return {
+    state: {
+      version: 1,
+      activeId: newId,
+      activeLinkBackup: backup,
+      rejectedAutoLinks: rejectedMap,
+      accounts: accounts
+    },
+    changed: true,
+    activeId: newId
+  }
+}
+
+function linkCurrentSnapshotToAccount(state, targetAccountId, cacheRawText, nowIso) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var parsed = parseCacheSnapshot(cacheRawText)
+  if (!parsed.valid) return { state: current, changed: false, activeId: "" }
+
+  var cacheId = parsed.cacheId
+  var cache = parsed.snapshot
+  var accounts = cloneAccounts(current.accounts)
+  var targetId = findAccountIdByAlias(accounts, targetAccountId)
+  if (targetId === "" || !accounts[targetId]) return { state: current, changed: false, activeId: "" }
+
+  if (current.activeId === targetId && (cacheId === "" || findAccountIdByAlias(accounts, cacheId) === targetId)) {
+    return { state: current, changed: false, activeId: targetId }
+  }
+
+  rollbackBackup(accounts, current.activeLinkBackup, cacheId, targetId)
+  if (!accounts[targetId]) return { state: current, changed: false, activeId: "" }
+
+  var targetBefore = cloneRecord(accounts[targetId], targetId)
+  var addedAlias = cacheId !== "" && targetBefore.id !== cacheId && targetBefore.aliases.indexOf(cacheId) === -1
+  var backup = {
+    cacheId: cacheId !== "" ? cacheId : targetId,
+    accountId: targetId,
+    wasCreated: false,
+    addedAlias: addedAlias,
+    previousRecord: targetBefore
+  }
+
+  accounts[targetId] = applySnapshotToRecord(targetBefore, targetId, cacheId, cache, nowIso)
+  var rejectedMap = removeRejectedAutoLink(current.rejectedAutoLinks, cacheId, targetId)
+
+  return {
+    state: {
+      version: 1,
+      activeId: targetId,
+      activeLinkBackup: backup,
+      rejectedAutoLinks: rejectedMap,
+      accounts: accounts
+    },
+    changed: true,
+    activeId: targetId
+  }
+}
+
+function unlinkCurrentSnapshot(state, cacheRawText) {
+  var current = state && typeof state === "object" ? state : emptyState()
+  var prevId = typeof current.activeId === "string" ? current.activeId : ""
+  if (prevId === "") return { state: current, changed: false }
+
+  var parsed = parseCacheSnapshot(cacheRawText)
+  var existingBackup = normalizeBackup(current.activeLinkBackup)
+  var cacheId = parsed.valid && parsed.cacheId !== ""
+    ? parsed.cacheId
+    : (existingBackup ? existingBackup.cacheId : "")
+  var accounts = cloneAccounts(current.accounts)
+  var wasCreated = !!(existingBackup && existingBackup.accountId === prevId && existingBackup.wasCreated)
+  var survivingKey = rollbackBackup(accounts, existingBackup, cacheId, "")
+  var rejectedMap = cloneRejectedAutoLinks(current.rejectedAutoLinks)
+  if (!wasCreated && cacheId !== "") {
+    var rejectTarget = survivingKey !== "" ? survivingKey : (accounts[prevId] ? prevId : "")
+    if (rejectTarget !== "") rejectedMap = addRejectedAutoLink(rejectedMap, cacheId, rejectTarget)
+  }
+
+  return {
+    state: {
+      version: 1,
+      activeId: "",
+      activeLinkBackup: null,
+      rejectedAutoLinks: rejectedMap,
+      accounts: accounts
+    },
+    changed: true
   }
 }
 
@@ -389,6 +692,8 @@ function renameAccount(state, accountId, newLabel) {
     state: {
       version: 1,
       activeId: current.activeId || "",
+      activeLinkBackup: normalizeBackup(current.activeLinkBackup),
+      rejectedAutoLinks: cloneRejectedAutoLinks(current.rejectedAutoLinks),
       accounts: accounts
     },
     changed: true
@@ -402,10 +707,14 @@ function deleteAccount(state, accountId) {
   if (id === "" || !accounts[id]) return { state: current, changed: false }
   delete accounts[id]
   var nextActiveId = current.activeId === id ? "" : (current.activeId || "")
+  var backup = normalizeBackup(current.activeLinkBackup)
+  if (backup && backup.accountId === id) backup = null
   return {
     state: {
       version: 1,
       activeId: nextActiveId,
+      activeLinkBackup: backup,
+      rejectedAutoLinks: cloneRejectedAutoLinks(current.rejectedAutoLinks),
       accounts: accounts
     },
     changed: true
@@ -425,6 +734,8 @@ function setAccountType(state, accountId, newType) {
     state: {
       version: 1,
       activeId: current.activeId || "",
+      activeLinkBackup: normalizeBackup(current.activeLinkBackup),
+      rejectedAutoLinks: cloneRejectedAutoLinks(current.rejectedAutoLinks),
       accounts: accounts
     },
     changed: true
@@ -450,6 +761,8 @@ function resetAccountLimits(state, accountId, nowIso) {
     state: {
       version: 1,
       activeId: current.activeId || "",
+      activeLinkBackup: normalizeBackup(current.activeLinkBackup),
+      rejectedAutoLinks: cloneRejectedAutoLinks(current.rejectedAutoLinks),
       accounts: accounts
     },
     changed: true

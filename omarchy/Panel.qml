@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -254,12 +255,37 @@ Panel {
     && !Model.barPresetMatches(root.settings, parsedPreset.values, effectiveSettingsSnapshot)
   property bool accountHistoryLoaded: false
   property string pendingAntigravityCacheText: ""
+  property string currentAntigravityCacheRaw: ""
   property var accountHistoryState: AccountsHistory.emptyState()
   property string selectedAccountTabId: ""
   property bool editingAccountLabel: false
   property string editingAccountTargetId: ""
   property string editingAccountDraft: ""
   property string pendingDeleteAccountId: ""
+  property string accountModalMode: ""
+  property string accountModalTargetId: ""
+  property string accountModalLabelDraft: ""
+  readonly property var currentAntigravitySnapshot: AccountsHistory.parseCacheSnapshot(currentAntigravityCacheRaw)
+  readonly property bool antigravityHasCache: currentAntigravitySnapshot.valid === true
+  readonly property var antigravityReportEntry: {
+    for (var i = 0; i < entries.length; i++)
+      if (isAntigravityEntry(entries[i])) return entries[i]
+    return null
+  }
+  readonly property bool antigravitySessionUnidentified: antigravityReportEntry !== null
+    && antigravityReportEntry.error === ""
+    && antigravityHasCache
+    && accountHistoryLoaded
+    && (accountHistoryState.activeId || "") === ""
+  readonly property bool antigravityBarUnidentified: {
+    if (!antigravitySessionUnidentified) return false
+    if (showAll) {
+      for (var i = 0; i < barEntries.length; i++)
+        if (isAntigravityEntry(barEntries[i])) return true
+      return false
+    }
+    return barEntry !== null && isAntigravityEntry(barEntry)
+  }
   readonly property var antigravityAccountTabs: AccountsHistory.orderedAccounts(accountHistoryState, root.antigravityCheckThreshold, root.nowMs)
   readonly property var activeAccountTab: {
     var tabs = antigravityAccountTabs
@@ -363,6 +389,7 @@ Panel {
   }
 
   function syncActiveAntigravityCache(rawText) {
+    currentAntigravityCacheRaw = rawText || ""
     if (!rawText || rawText === "") return
     if (!accountHistoryLoaded) {
       pendingAntigravityCacheText = rawText
@@ -372,11 +399,131 @@ Panel {
     var result = AccountsHistory.mergeActiveSnapshot(accountHistoryState, rawText, new Date().toISOString())
     if (result.changed) {
       accountHistoryState = result.state
-      if (selectedAccountTabId === "" || selectedAccountTabId === prevActive)
+      if (result.identified && (selectedAccountTabId === "" || selectedAccountTabId === prevActive))
         selectedAccountTabId = accountHistoryState.activeId || ""
+      else if (!result.identified && selectedAccountTabId !== "" && !accountHistoryState.accounts[selectedAccountTabId])
+        selectedAccountTabId = ""
       saveAntigravityHistory()
-    } else if (selectedAccountTabId === "" && accountHistoryState.activeId) {
+    } else if (result.identified && selectedAccountTabId === "" && accountHistoryState.activeId) {
       selectedAccountTabId = accountHistoryState.activeId
+    }
+    if (accountModalMode === "add" && !antigravitySessionUnidentified) {
+      closeAccountModal()
+    }
+  }
+
+  function snapshotSummaryText() {
+    if (!antigravityHasCache || !currentAntigravitySnapshot.snapshot) return ""
+    var snap = currentAntigravitySnapshot.snapshot
+    var flags = antigravityPoolFlags()
+    var parts = []
+    if (flags.gemini !== false) {
+      parts.push("Diário " + AccountsHistory.metricValueText(snap.session_pct, showAs))
+      parts.push("Semanal " + AccountsHistory.metricValueText(snap.weekly_pct, showAs))
+    }
+    if (flags.third_party === true) {
+      parts.push("3rd Diário " + AccountsHistory.metricValueText(snap.tp_session_pct, showAs))
+      parts.push("3rd Semanal " + AccountsHistory.metricValueText(snap.tp_weekly_pct, showAs))
+    }
+    if (parts.length === 0) {
+      parts.push("Diário " + AccountsHistory.metricValueText(snap.session_pct, showAs))
+      parts.push("Semanal " + AccountsHistory.metricValueText(snap.weekly_pct, showAs))
+    }
+    return parts.join(" · ")
+  }
+
+  function accountModalTargetRecord() {
+    if (accountModalTargetId === "" || !accountHistoryState.accounts) return null
+    var id = AccountsHistory.findAccountIdByAlias(accountHistoryState.accounts, accountModalTargetId)
+    return id !== "" ? accountHistoryState.accounts[id] : null
+  }
+
+  function accountModalActiveRecord() {
+    var activeId = accountHistoryState.activeId || ""
+    if (activeId === "" || !accountHistoryState.accounts) return null
+    return accountHistoryState.accounts[activeId] || null
+  }
+
+  function openAddAccountModal() {
+    if (!antigravityHasCache) return
+    cancelRenameAccount()
+    pendingDeleteAccountId = ""
+    accountModalTargetId = ""
+    accountModalLabelDraft = ""
+    accountModalMode = "add"
+    Qt.callLater(function() {
+      if (accountModalNameField && accountModalNameField.visible) accountModalNameField.forceActiveFocus()
+    })
+  }
+
+  function openLinkAccountModal(id) {
+    var targetId = String(id || "")
+    if (targetId === "" || !antigravityHasCache) return
+    cancelRenameAccount()
+    pendingDeleteAccountId = ""
+    accountModalTargetId = targetId
+    accountModalLabelDraft = ""
+    accountModalMode = "link"
+    Qt.callLater(function() { accountConfirmModal.forceActiveFocus() })
+  }
+
+  function openUnlinkAccountModal(id) {
+    var targetId = String(id || "")
+    if (targetId === "") return
+    cancelRenameAccount()
+    pendingDeleteAccountId = ""
+    accountModalTargetId = targetId
+    accountModalLabelDraft = ""
+    accountModalMode = "unlink"
+    Qt.callLater(function() { accountConfirmModal.forceActiveFocus() })
+  }
+
+  function closeAccountModal() {
+    accountModalMode = ""
+    accountModalTargetId = ""
+    accountModalLabelDraft = ""
+    if (opened && !settingsOpen && !priorityOpen) {
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    }
+  }
+
+  function confirmAccountModal() {
+    if (accountModalMode === "add") {
+      if (!antigravityHasCache) { closeAccountModal(); return }
+      var addRes = AccountsHistory.addNewAccountFromSnapshot(
+        accountHistoryState, currentAntigravityCacheRaw, new Date().toISOString(), accountModalLabelDraft)
+      if (addRes.changed) {
+        accountHistoryState = addRes.state
+        selectedAccountTabId = addRes.activeId || ""
+        saveAntigravityHistory()
+      }
+      closeAccountModal()
+      return
+    }
+    if (accountModalMode === "link") {
+      if (!antigravityHasCache || accountModalTargetId === "") { closeAccountModal(); return }
+      var linkRes = AccountsHistory.linkCurrentSnapshotToAccount(
+        accountHistoryState, accountModalTargetId, currentAntigravityCacheRaw, new Date().toISOString())
+      if (linkRes.changed) {
+        accountHistoryState = linkRes.state
+        selectedAccountTabId = linkRes.activeId || ""
+        saveAntigravityHistory()
+      }
+      closeAccountModal()
+      return
+    }
+    if (accountModalMode === "unlink") {
+      var prevSelected = selectedAccountTabId
+      var unlinkRes = AccountsHistory.unlinkCurrentSnapshot(accountHistoryState, currentAntigravityCacheRaw)
+      if (unlinkRes.changed) {
+        accountHistoryState = unlinkRes.state
+        if (prevSelected !== "" && !accountHistoryState.accounts[prevSelected]) {
+          var remaining = AccountsHistory.orderedAccounts(accountHistoryState, root.antigravityCheckThreshold, root.nowMs)
+          selectedAccountTabId = remaining.length > 0 ? remaining[0].id : ""
+        }
+        saveAntigravityHistory()
+      }
+      closeAccountModal()
     }
   }
 
@@ -824,6 +971,7 @@ Panel {
 
   function entryIsAlarming(item) {
     if (!item) return false
+    if (isAntigravityEntry(item) && antigravitySessionUnidentified) return false
     var dual = providerDualHeadline(item)
     if (isCursorEntry(item) || isAntigravityEntry(item)) {
       if (dual) return dual.allCritical === true
@@ -922,6 +1070,7 @@ Panel {
         : (detail !== "" ? Model.errorMessage(detail) : parsed.error)
     }
     loading = false
+    if (antigravityCacheFile.path !== "") antigravityCacheFile.reload()
     if (refreshQueued) Qt.callLater(startRefresh)
   }
 
@@ -1164,6 +1313,28 @@ Panel {
     var next = []
     for (var i = 0; i < chips.length; i++) {
       var chip = chips[i]
+      if (i < rows.length && isAntigravityEntry(rows[i]) && root.antigravitySessionUnidentified && chip.label !== "!") {
+        var qPrefix = ""
+        if (showProvider || chip.labelOnly === true) {
+          var qProvider = Model.providerShort(rows[i])
+          if (qProvider !== "") qPrefix = qProvider + " "
+        }
+        next.push({
+          id: chip.id,
+          brand: chip.brand,
+          brandColor: chip.brandColor || "",
+          icon: chip.icon,
+          labelOnly: chip.labelOnly,
+          label: qPrefix + "?",
+          providerPrefix: qPrefix,
+          questionBadge: true,
+          questionText: "?",
+          alarming: false,
+          severity: "",
+          segments: []
+        })
+        continue
+      }
       var pools = i < rows.length ? providerPools(rows[i]) : null
       if (!pools || chip.label === "!") {
         if (chip.label === "!" || i >= rows.length) {
@@ -1244,6 +1415,12 @@ Panel {
   // Colored hover rows when Cursor (or showAll) exposes per-pool severity.
   function tooltipRows() {
     function rowsFor(item) {
+      if (isAntigravityEntry(item) && root.antigravitySessionUnidentified) {
+        return [
+          { text: "Antigravity · Conta atual não identificada", severity: "mid" },
+          { text: "Clique para adicionar ou vincular a uma conta", severity: "" }
+        ]
+      }
       var pools = providerPools(item)
       if (pools && pools.tooltipRows && pools.tooltipRows.length > 0) {
         var out = []
@@ -1323,6 +1500,9 @@ Panel {
     } else {
       settingsOpen = false
       priorityOpen = false
+      accountModalMode = ""
+      accountModalTargetId = ""
+      accountModalLabelDraft = ""
     }
   }
 
@@ -1379,74 +1559,91 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
+    readonly property real accountModalExtraHeight: root.accountModalMode !== ""
+      ? Math.max(0, accountConfirmModal.implicitHeight + Style.space(24) - (column.implicitHeight + viewFooter.reserved))
+      : 0
     contentWidth: panel.fittedContentWidth(Style.space(390))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight + viewFooter.reserved, Style.space(640))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight + viewFooter.reserved + accountModalExtraHeight, Style.space(640))
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      // Native form controls own Tab/Enter/Esc while settings are open.
-      blocked: root.settingsOpen || root.priorityOpen
+      // Native form controls own Tab/Enter/Esc while settings or modal are open.
+      blocked: root.settingsOpen || root.priorityOpen || root.accountModalMode !== ""
 
       onMoveRequested: function(dx, dy) {
-        if (!root.settingsOpen && !root.priorityOpen && dx !== 0) {
+        if (!root.settingsOpen && !root.priorityOpen && root.accountModalMode === "" && dx !== 0) {
           root.cursorActive = true
           root.selectEntry(root.entryIndex + dx)
         }
-        if (dy !== 0)
+        if (dy !== 0 && root.accountModalMode === "")
           panelFlick.contentY = root.clamp(panelFlick.contentY + dy * Style.space(96), 0,
             Math.max(0, panelFlick.contentHeight - panelFlick.height))
       }
-      onActivateRequested: if (!root.settingsOpen) root.refresh()
-      onCloseRequested: root.settingsOpen ? root.closeSettings() : (root.priorityOpen ? root.priorityOpen = false : root.close())
-      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onActivateRequested: if (!root.settingsOpen && root.accountModalMode === "") root.refresh()
+      onCloseRequested: root.accountModalMode !== ""
+        ? root.closeAccountModal()
+        : (root.settingsOpen ? root.closeSettings() : (root.priorityOpen ? root.priorityOpen = false : root.close()))
+      onTabRequested: function(direction) { if (root.accountModalMode === "") root.switchPanel(direction) }
       onTextKey: function(text) {
+        if (root.accountModalMode !== "") return
         if (!root.settingsOpen && (text === "r" || text === "R")) root.refresh()
         else if (!root.settingsOpen && (text === "s" || text === "S")) root.openSettings()
         else if (!root.settingsOpen && (text === "p" || text === "P")) root.openPriorities()
       }
 
-      // The optional priorities module is a second view of the same data, not
-      // an action: a native view switcher pinned to the panel's bottom edge,
-      // outside the scrolling content, so it stays visible on long reports.
-      // The header keeps refresh/settings untouched; the footer disappears
-      // with the module.
-      Column {
-        id: viewFooter
-        readonly property real reserved: visible ? implicitHeight : 0
-        visible: root.showPriorities && !root.settingsOpen
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        topPadding: Style.space(10)
-        spacing: Style.space(10)
-
-        PanelSeparator {
-          foreground: root.foreground
+      Item {
+        id: panelMainContent
+        anchors.fill: parent
+        layer.enabled: root.accountModalMode !== ""
+        layer.effect: MultiEffect {
+          blurEnabled: true
+          blur: 0.78
+          blurMax: 18
+          autoPaddingEnabled: false
         }
 
-        ButtonGroup {
-          id: viewSwitcher
-          anchors.horizontalCenter: parent.horizontalCenter
-          focusable: false
-          value: root.priorityOpen ? "priorities" : "usage"
-          // One glyph per view: a speedometer for usage, the numbered list
-          // for the ranked priorities, the bar's alert while a quota is urgent.
-          options: [
-            { value: "usage", label: root.tr("view.usage"), icon: "󰓅" },
-            { value: "priorities", label: root.tr("priority.title"),
-              icon: root.urgentPriority ? "󰀦" : "󰉻",
-              tooltip: root.urgentPriority ? root.tr("priority.alert_tip", { name: root.urgentPriority.name }) : "" }
-          ]
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.bodySmall
-          onChanged: function(view) { view === "priorities" ? root.openPriorities() : root.priorityOpen = false }
-        }
-      }
+        // The optional priorities module is a second view of the same data, not
+        // an action: a native view switcher pinned to the panel's bottom edge,
+        // outside the scrolling content, so it stays visible on long reports.
+        // The header keeps refresh/settings untouched; the footer disappears
+        // with the module.
+        Column {
+          id: viewFooter
+          readonly property real reserved: visible ? implicitHeight : 0
+          visible: root.showPriorities && !root.settingsOpen
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          topPadding: Style.space(10)
+          spacing: Style.space(10)
 
-      Flickable {
-        id: panelFlick
+          PanelSeparator {
+            foreground: root.foreground
+          }
+
+          ButtonGroup {
+            id: viewSwitcher
+            anchors.horizontalCenter: parent.horizontalCenter
+            focusable: false
+            value: root.priorityOpen ? "priorities" : "usage"
+            // One glyph per view: a speedometer for usage, the numbered list
+            // for the ranked priorities, the bar's alert while a quota is urgent.
+            options: [
+              { value: "usage", label: root.tr("view.usage"), icon: "󰓅" },
+              { value: "priorities", label: root.tr("priority.title"),
+                icon: root.urgentPriority ? "󰀦" : "󰉻",
+                tooltip: root.urgentPriority ? root.tr("priority.alert_tip", { name: root.urgentPriority.name }) : "" }
+            ]
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(view) { view === "priorities" ? root.openPriorities() : root.priorityOpen = false }
+          }
+        }
+
+        Flickable {
+          id: panelFlick
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -1532,7 +1729,7 @@ Panel {
                 Row {
                   readonly property var parts: Model.valueParts(root.heroValue)
                   readonly property bool single: root.heroValue.indexOf("·") < 0
-                  visible: root.heroValue !== ""
+                  visible: root.heroValue !== "" && !(root.antigravityEntry && root.antigravitySessionUnidentified)
                   anchors.verticalCenter: parent.verticalCenter
                   rightPadding: Style.space(6)
                   Accessible.name: root.heroValue
@@ -1556,6 +1753,40 @@ Panel {
                     opacity: 0.6
                     font.family: root.fontFamily
                     font.pixelSize: heroFigure.font.pixelSize
+                  }
+                }
+
+                // Badge de conta atual não identificada no lugar do percentual do topo.
+                BorderSurface {
+                  id: unknownAccountBadge
+                  visible: !root.settingsOpen && !root.priorityOpen
+                    && root.antigravityEntry && root.antigravityEntry.error === ""
+                    && root.antigravitySessionUnidentified
+                  anchors.verticalCenter: parent.verticalCenter
+                  implicitWidth: Math.max(unknownBadgeLabel.implicitWidth + Style.space(14), Style.spacing.controlHeight)
+                  implicitHeight: Style.spacing.controlHeight
+                  radius: Style.cornerRadius
+                  color: root.alpha(root.themeYellow, unknownBadgeHover.hovered ? 0.24 : 0.14)
+                  borderSpec: Border.flat(root.alpha(root.themeYellow, 0.7), 1)
+                  Accessible.role: Accessible.Button
+                  Accessible.name: "Conta atual não identificada"
+
+                  Text {
+                    id: unknownBadgeLabel
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: "?"
+                    color: root.themeYellow
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.body
+                    font.bold: true
+                  }
+
+                  HoverHandler { id: unknownBadgeHover; cursorShape: Qt.PointingHandCursor }
+                  TapHandler { onTapped: if (panelFlick) panelFlick.contentY = 0 }
+                  PanelToolTip {
+                    visible: unknownBadgeHover.hovered
+                    text: "Conta atual não identificada — adicione como nova ou vincule abaixo"
                   }
                 }
 
@@ -1966,7 +2197,8 @@ Panel {
 
           Column {
             id: usageSection
-            visible: !root.settingsOpen && !root.priorityOpen && (root.displayedEntrySections.length > 0 || (root.antigravityEntry && root.antigravityAccountTabs.length > 0))
+            visible: !root.settingsOpen && !root.priorityOpen
+              && (root.displayedEntrySections.length > 0 || (root.antigravityEntry && (root.antigravityAccountTabs.length > 0 || root.antigravitySessionUnidentified)))
             width: parent.width
             spacing: Style.space(8)
 
@@ -1979,6 +2211,104 @@ Panel {
               text: root.tr("section.usage_balance")
               foreground: root.foreground
               fontFamily: root.fontFamily
+            }
+
+            BorderSurface {
+              id: unidentifiedAccountCard
+              visible: root.antigravityEntry && root.antigravitySessionUnidentified
+              width: parent.width
+              implicitHeight: unidentifiedCol.implicitHeight + Style.space(18)
+              radius: Style.cornerRadius
+              color: root.alpha(root.themeYellow, 0.10)
+              borderSpec: Border.flat(root.alpha(root.themeYellow, 0.65), 1)
+
+              Column {
+                id: unidentifiedCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                spacing: Style.space(7)
+
+                Row {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  BorderSurface {
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: Math.max(unidentifiedQText.implicitWidth + Style.space(8), Style.space(18))
+                    implicitHeight: Style.space(18)
+                    radius: height / 2
+                    color: root.alpha(root.themeYellow, 0.22)
+                    borderSpec: Border.flat(root.alpha(root.themeYellow, 0.75), 1)
+
+                    Text {
+                      id: unidentifiedQText
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "?"
+                      color: root.themeYellow
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+                  }
+
+                  Text {
+                    width: Math.max(0, parent.width - Style.space(26))
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "Conta atual não identificada"
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: true
+                    elide: Text.ElideRight
+                  }
+                }
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: "Deseja adicionar a sessão atual ("
+                    + AccountsHistory.shortAccountId(root.currentAntigravitySnapshot.cacheId)
+                    + ") como nova conta?"
+                    + (root.antigravityAccountTabs.length > 0 ? " Ou vincule a uma conta existente abaixo." : "")
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
+                }
+
+                Text {
+                  visible: root.snapshotSummaryText() !== ""
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: "Uso detectado: " + root.snapshotSummaryText()
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+
+                Row {
+                  width: parent.width
+                  spacing: Style.space(8)
+
+                  Button {
+                    height: Style.spacing.controlHeight - Style.space(2)
+                    text: "Adicionar nova conta"
+                    iconText: "󰐕"
+                    bordered: true
+                    selected: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.openAddAccountModal()
+                  }
+                }
+              }
             }
 
             Column {
@@ -2059,6 +2389,14 @@ Panel {
                       topPadding: Style.spacing.controlPaddingY
                       bottomPadding: Style.spacing.controlPaddingY
                     }
+                  }
+
+                  MouseArea {
+                    id: accountCardMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectAccountTab(accountTabBtn.modelData.id)
                   }
 
                   Column {
@@ -2171,24 +2509,45 @@ Panel {
                       }
                     }
 
-                    Text {
-                      id: accountCardMetricsText
+                    Item {
                       width: parent.width
-                      textFormat: Text.PlainText
-                      text: "Diário " + accountTabBtn.modelData.sessionAvailable + "% · Semanal " + accountTabBtn.modelData.weeklyAvailable + "%"
-                      color: root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      elide: Text.ElideRight
-                    }
-                  }
+                      implicitHeight: Math.max(accountCardMetricsText.implicitHeight, accountLinkActionBtn.visible ? accountLinkActionBtn.implicitHeight : 0)
 
-                  MouseArea {
-                    id: accountCardMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selectAccountTab(accountTabBtn.modelData.id)
+                      Text {
+                        id: accountCardMetricsText
+                        anchors.left: parent.left
+                        anchors.right: accountLinkActionBtn.visible ? accountLinkActionBtn.left : parent.right
+                        anchors.rightMargin: accountLinkActionBtn.visible ? Style.space(6) : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: "Diário " + accountTabBtn.modelData.sessionAvailable + "% · Semanal " + accountTabBtn.modelData.weeklyAvailable + "%"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                        elide: Text.ElideRight
+                      }
+
+                      Button {
+                        id: accountLinkActionBtn
+                        visible: root.antigravityHasCache
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: Style.spacing.controlHeight - Style.space(6)
+                        text: accountTabBtn.modelData.isActive ? "Desvincular" : "Vincular à atual"
+                        tooltipText: accountTabBtn.modelData.isActive
+                          ? "Desvincular a sessão atual e restaurar os dados anteriores desta conta."
+                          : "Vincular a sessão atual do Antigravity a esta conta."
+                        bordered: true
+                        foreground: accountTabBtn.modelData.isActive ? root.dim : Commons.Color.accent
+                        fontFamily: root.fontFamily
+                        fontSize: Math.max(9, Style.font.caption - 1)
+                        verticalPadding: Style.space(1)
+                        onClicked: {
+                          if (accountTabBtn.modelData.isActive) root.openUnlinkAccountModal(accountTabBtn.modelData.id)
+                          else root.openLinkAccountModal(accountTabBtn.modelData.id)
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -2438,6 +2797,158 @@ Panel {
             font.pixelSize: Style.font.caption
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
+          }
+        }
+      }
+      }
+
+      // Captura cliques fora do modal sem véu escurecido (o fundo usa MultiEffect blur).
+      MouseArea {
+        visible: root.accountModalMode !== ""
+        anchors.fill: parent
+        onClicked: root.closeAccountModal()
+      }
+
+      BorderSurface {
+        id: accountConfirmModal
+        readonly property var targetRec: root.accountModalTargetRecord()
+        readonly property var activeRec: root.accountModalActiveRecord()
+        readonly property string targetName: targetRec ? AccountsHistory.displayLabel(targetRec) : ""
+        readonly property string activeName: activeRec ? AccountsHistory.displayLabel(activeRec) : ""
+        readonly property string cacheShortId: AccountsHistory.shortAccountId(root.currentAntigravitySnapshot.cacheId)
+        readonly property var backupInfo: root.accountHistoryState ? root.accountHistoryState.activeLinkBackup : null
+
+        visible: root.accountModalMode !== ""
+        focus: root.accountModalMode !== ""
+        anchors.centerIn: parent
+        width: parent.width - Style.space(16)
+        implicitHeight: modalBodyCol.implicitHeight + Style.space(24)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.94)
+        borderSpec: Border.flat(root.alpha(Commons.Color.accent, 0.8), Math.max(1, Style.normalBorderWidth))
+        opacity: root.accountModalMode !== "" ? 1 : 0
+        scale: root.accountModalMode !== "" ? 1 : 0.97
+
+        Behavior on opacity {
+          NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
+        }
+        Behavior on scale {
+          NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        }
+
+        Keys.onEscapePressed: root.closeAccountModal()
+
+        // Impede que cliques dentro do modal o fechem.
+        MouseArea {
+          anchors.fill: parent
+          onClicked: {}
+        }
+
+        Column {
+          id: modalBodyCol
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.leftMargin: Style.space(12)
+          anchors.rightMargin: Style.space(12)
+          spacing: Style.space(10)
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.accountModalMode === "add"
+              ? "Adicionar nova conta"
+              : (root.accountModalMode === "link" ? "Vincular à conta atual" : "Desvincular conta atual")
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+            elide: Text.ElideRight
+          }
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            text: {
+              if (root.accountModalMode === "add") {
+                return "Confirmar adição da sessão atual (" + accountConfirmModal.cacheShortId + ") como uma nova conta?"
+              }
+              if (root.accountModalMode === "link") {
+                var msg = "Confirmar vinculação da sessão atual (" + accountConfirmModal.cacheShortId + ") à conta \"" + accountConfirmModal.targetName + "\"?"
+                if (accountConfirmModal.activeRec && accountConfirmModal.targetRec && accountConfirmModal.activeRec.id !== accountConfirmModal.targetRec.id) {
+                  msg += "\n\nA conta \"" + accountConfirmModal.activeName + "\" voltará aos seus dados anteriores."
+                }
+                return msg
+              }
+              if (root.accountModalMode === "unlink") {
+                var umsg = "Desvincular a sessão atual (" + accountConfirmModal.cacheShortId + ") da conta \"" + accountConfirmModal.targetName + "\"?"
+                if (accountConfirmModal.backupInfo && accountConfirmModal.backupInfo.wasCreated) {
+                  umsg += "\n\nComo esta conta foi criada pela sessão atual, ela será removida da lista e a sessão voltará a ficar não identificada."
+                } else {
+                  umsg += "\n\nA conta voltará aos seus dados anteriores e a sessão atual ficará não identificada."
+                }
+                return umsg
+              }
+              return ""
+            }
+          }
+
+          Text {
+            visible: root.snapshotSummaryText() !== "" && (root.accountModalMode === "add" || root.accountModalMode === "link")
+            width: parent.width
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            text: "Sessão atual: " + root.snapshotSummaryText()
+          }
+
+          TextField {
+            id: accountModalNameField
+            visible: root.accountModalMode === "add"
+            width: parent.width
+            height: Style.spacing.controlHeight
+            text: root.accountModalLabelDraft
+            placeholderText: "Nome ou e-mail da conta (opcional)"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            onTextChanged: root.accountModalLabelDraft = text
+            onAccepted: root.confirmAccountModal()
+            Keys.onEscapePressed: root.closeAccountModal()
+          }
+
+          Row {
+            anchors.right: parent.right
+            spacing: Style.space(8)
+
+            Button {
+              height: Style.spacing.controlHeight
+              text: "Cancelar"
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              onClicked: root.closeAccountModal()
+            }
+
+            Button {
+              height: Style.spacing.controlHeight
+              text: root.accountModalMode === "link"
+                ? "Confirmar vinculação"
+                : (root.accountModalMode === "unlink" ? "Desvincular" : "Confirmar")
+              bordered: true
+              selected: true
+              foreground: root.accountModalMode === "unlink" ? root.urgent : root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              onClicked: root.confirmAccountModal()
+            }
           }
         }
       }

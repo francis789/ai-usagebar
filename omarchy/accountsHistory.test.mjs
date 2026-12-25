@@ -145,37 +145,168 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(afterReset.state.accounts['acct:6f420299ee105251'].weekly_pct, 0);
 }
 
-// Ambiguous weekly_reset matches (2+ candidates) or 0% usage must NOT merge.
+// Ambiguous weekly_reset matches (2+ candidates) or 0% usage remain unidentified until user confirms.
 {
   const ambiguous = {
     version: 1,
     activeId: 'acct:a',
     accounts: {
-      'acct:a': { id: 'acct:a', label: 'A', weekly_pct: 50, weekly_reset: '2026-12-27T11:35:01+00:00', resetLocal: false },
-      'acct:b': { id: 'acct:b', label: 'B', weekly_pct: 60, weekly_reset: '2026-12-27T11:35:01+00:00', resetLocal: false },
+      'acct:a': { id: 'acct:a', label: 'A', session_pct: 10, weekly_pct: 50, weekly_reset: '2026-12-27T11:35:01+00:00', resetLocal: false },
+      'acct:b': { id: 'acct:b', label: 'B', session_pct: 20, weekly_pct: 60, weekly_reset: '2026-12-27T11:35:01+00:00', resetLocal: false },
     },
   };
   const merged = ctx.mergeActiveSnapshot(
     ambiguous,
-    JSON.stringify({ account: 'acct:c', weekly_pct: 40, weekly_reset: '2026-12-27T11:35:01+00:00' }),
+    JSON.stringify({ account: 'acct:c', session_pct: 33, weekly_pct: 40, weekly_reset: '2026-12-27T11:35:01+00:00' }),
     '2026-12-22T12:16:09.874Z',
   );
-  assert.equal(Object.keys(merged.state.accounts).length, 3);
-  assert.equal(merged.state.activeId, 'acct:c');
+  assert.equal(merged.identified, false);
+  assert.equal(merged.changed, true);
+  assert.equal(Object.keys(merged.state.accounts).length, 2);
+  assert.equal(merged.state.activeId, '');
 
   const zeroPct = {
     version: 1,
     activeId: 'acct:a',
     accounts: {
-      'acct:a': { id: 'acct:a', label: 'A', weekly_pct: 50, weekly_reset: '2026-12-27T11:35:01+00:00', resetLocal: false },
+      'acct:a': { id: 'acct:a', label: 'A', session_pct: 10, weekly_pct: 50, weekly_reset: '2026-12-27T11:35:01+00:00', resetLocal: false },
     },
   };
   const mergedZero = ctx.mergeActiveSnapshot(
     zeroPct,
-    JSON.stringify({ account: 'acct:d', weekly_pct: 0, weekly_reset: '2026-12-27T11:35:01+00:00' }),
+    JSON.stringify({ account: 'acct:d', session_pct: 5, weekly_pct: 0, weekly_reset: '2026-12-27T11:35:01+00:00' }),
     '2026-12-22T12:16:09.874Z',
   );
-  assert.equal(Object.keys(mergedZero.state.accounts).length, 2);
+  assert.equal(mergedZero.identified, false);
+  assert.equal(Object.keys(mergedZero.state.accounts).length, 1);
+  assert.equal(mergedZero.state.activeId, '');
+}
+
+// Adding new account, linking to existing account, re-linking with rollback, and unlinking.
+{
+  const base = {
+    version: 1,
+    activeId: '',
+    accounts: {
+      'acct:a': {
+        id: 'acct:a',
+        aliases: ['acct:a-old'],
+        label: 'Conta A',
+        plan: 'Antigravity',
+        accountType: 'pro',
+        session_pct: 15,
+        session_reset: '2026-12-21T15:00:00+00:00',
+        weekly_pct: 42,
+        weekly_reset: '2026-12-27T11:35:01+00:00',
+        tp_session_pct: 0,
+        tp_session_reset: null,
+        tp_weekly_pct: 0,
+        tp_weekly_reset: null,
+        resetLocal: false,
+        updatedAt: '2026-12-21T14:00:00.000Z',
+      },
+      'acct:b': {
+        id: 'acct:b',
+        aliases: [],
+        label: 'Conta B',
+        plan: 'Antigravity',
+        accountType: 'free',
+        session_pct: 80,
+        session_reset: '2026-12-22T16:00:00+00:00',
+        weekly_pct: 90,
+        weekly_reset: '2026-12-28T11:55:16+00:00',
+        tp_session_pct: 0,
+        tp_session_reset: null,
+        tp_weekly_pct: 0,
+        tp_weekly_reset: null,
+        resetLocal: false,
+        updatedAt: '2026-12-22T10:00:00.000Z',
+      },
+    },
+  };
+
+  const cacheText1 = JSON.stringify({
+    account: 'acct:new',
+    plan: 'Antigravity',
+    session_pct: 24,
+    session_reset: '2026-12-25T21:29:56+00:00',
+    weekly_pct: 0,
+    weekly_reset: '2026-12-29T10:00:00+00:00',
+  });
+
+  // 1. Unidentified initially
+  const m1 = ctx.mergeActiveSnapshot(base, cacheText1, '2026-12-25T16:00:00.000Z');
+  assert.equal(m1.identified, false);
+  assert.equal(m1.state.activeId, '');
+
+  // 2. Link current snapshot to Conta A
+  const linkedA = ctx.linkCurrentSnapshotToAccount(m1.state, 'acct:a', cacheText1, '2026-12-25T16:01:00.000Z');
+  assert.equal(linkedA.changed, true);
+  assert.equal(linkedA.state.activeId, 'acct:a');
+  assert.equal(linkedA.state.accounts['acct:a'].session_pct, 24);
+  assert.equal(linkedA.state.accounts['acct:a'].weekly_pct, 0);
+  assert.deepEqual(plain(linkedA.state.accounts['acct:a'].aliases), ['acct:a-old', 'acct:new']);
+
+  // 3. Subsequent usage refresh updates Conta A while keeping pre-link backup intact
+  const cacheText2 = JSON.stringify({
+    account: 'acct:new',
+    plan: 'Antigravity',
+    session_pct: 31,
+    session_reset: '2026-12-25T21:29:56+00:00',
+    weekly_pct: 5,
+    weekly_reset: '2026-12-29T10:00:00+00:00',
+  });
+  const refreshed = ctx.mergeActiveSnapshot(linkedA.state, cacheText2, '2026-12-25T16:05:00.000Z');
+  assert.equal(refreshed.identified, true);
+  assert.equal(refreshed.state.accounts['acct:a'].session_pct, 31);
+  assert.equal(refreshed.state.activeLinkBackup.previousRecord.session_pct, 15);
+
+  // 4. Re-link to Conta B at any time -> Conta A returns to its exact previous data
+  const linkedB = ctx.linkCurrentSnapshotToAccount(refreshed.state, 'acct:b', cacheText2, '2026-12-25T16:06:00.000Z');
+  assert.equal(linkedB.changed, true);
+  assert.equal(linkedB.state.activeId, 'acct:b');
+  assert.equal(linkedB.state.accounts['acct:a'].session_pct, 15);
+  assert.equal(linkedB.state.accounts['acct:a'].weekly_pct, 42);
+  assert.equal(linkedB.state.accounts['acct:a'].updatedAt, '2026-12-21T14:00:00.000Z');
+  assert.deepEqual(plain(linkedB.state.accounts['acct:a'].aliases), ['acct:a-old']);
+  assert.equal(linkedB.state.accounts['acct:b'].session_pct, 31);
+  assert.equal(linkedB.state.accounts['acct:b'].weekly_pct, 5);
+  assert.deepEqual(plain(linkedB.state.accounts['acct:b'].aliases), ['acct:new']);
+
+  // 5. Unlink Conta B -> Conta B returns to its previous data and won't auto-re-match on weekly_reset
+  const unlinked = ctx.unlinkCurrentSnapshot(linkedB.state, cacheText2);
+  assert.equal(unlinked.changed, true);
+  assert.equal(unlinked.state.activeId, '');
+  assert.equal(unlinked.state.accounts['acct:b'].session_pct, 80);
+  assert.equal(unlinked.state.accounts['acct:b'].weekly_pct, 90);
+  assert.deepEqual(plain(unlinked.state.accounts['acct:b'].aliases), []);
+
+  // Even if weekly_reset uniquely matched Conta B, rejectedAutoLinks prevents immediate re-link
+  const cacheSameWeekly = JSON.stringify({
+    account: 'acct:new',
+    plan: 'Antigravity',
+    session_pct: 31,
+    session_reset: '2026-12-25T21:29:56+00:00',
+    weekly_pct: 5,
+    weekly_reset: '2026-12-28T11:55:16+00:00',
+  });
+  const afterUnlinkRefresh = ctx.mergeActiveSnapshot(unlinked.state, cacheSameWeekly, '2026-12-25T16:07:00.000Z');
+  assert.equal(afterUnlinkRefresh.identified, false);
+  assert.equal(afterUnlinkRefresh.state.activeId, '');
+
+  // 6. Add new account on confirm, then re-link to Conta A -> newly-created tab is cleaned up
+  const added = ctx.addNewAccountFromSnapshot(afterUnlinkRefresh.state, cacheSameWeekly, '2026-12-25T16:08:00.000Z', 'Nova Conta');
+  assert.equal(added.changed, true);
+  assert.equal(added.state.activeId, 'acct:new');
+  assert.equal(Object.keys(added.state.accounts).length, 3);
+  assert.equal(added.state.accounts['acct:new'].label, 'Nova Conta');
+
+  const relinkFromNew = ctx.linkCurrentSnapshotToAccount(added.state, 'acct:a', cacheSameWeekly, '2026-12-25T16:09:00.000Z');
+  assert.equal(relinkFromNew.changed, true);
+  assert.equal(Object.keys(relinkFromNew.state.accounts).length, 2);
+  assert.equal(relinkFromNew.state.activeId, 'acct:a');
+  assert.equal(relinkFromNew.state.accounts['acct:a'].session_pct, 31);
+  assert.deepEqual(plain(relinkFromNew.state.accounts['acct:a'].aliases), ['acct:a-old', 'acct:new']);
 }
 
 // deleteAccount removes inactive or active tabs cleanly.

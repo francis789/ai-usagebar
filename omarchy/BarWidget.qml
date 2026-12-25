@@ -593,6 +593,7 @@ BarWidget {
 
     Text {
       visible: root.bar && root.bar.vertical
+        && !(!root.urgentPriority && !root.alarming && root.panelItem && root.panelItem.antigravityBarUnidentified)
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: root.urgentPriority ? "󰀦" : root.alarming ? "󰅙" : "󰚩"
@@ -600,6 +601,20 @@ BarWidget {
         : button.active && button.useActiveColor ? button.activeColor : button.foreground
       font.family: button.fontFamily
       font.pixelSize: button.fontSize
+      rotation: button.textRotation
+    }
+
+    Text {
+      visible: root.bar && root.bar.vertical
+        && !root.urgentPriority && !root.alarming
+        && !!(root.panelItem && root.panelItem.antigravityBarUnidentified)
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: "?"
+      color: root.panelItem ? root.panelItem.themeYellow : button.foreground
+      font.family: button.fontFamily
+      font.pixelSize: button.fontSize
+      font.bold: true
       rotation: button.textRotation
     }
   }
@@ -696,6 +711,8 @@ BarWidget {
     readonly property string icon: chip ? String(chip.icon || "") : ""
     readonly property string providerPrefix: chip ? String(chip.providerPrefix || "") : ""
     readonly property bool labelOnly: !!(chip && chip.labelOnly === true)
+    readonly property bool questionBadge: !!(chip && chip.questionBadge === true)
+    readonly property string questionText: chip && chip.questionText ? String(chip.questionText) : "?"
     readonly property bool alarming: !!(chip && chip.alarming)
     readonly property string chipId: chip ? String(chip.id || "") : ""
 
@@ -721,7 +738,7 @@ BarWidget {
     }
 
     Text {
-      visible: content.hasSegments && content.providerPrefix !== ""
+      visible: (content.hasSegments || content.questionBadge) && content.providerPrefix !== ""
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
       text: content.providerPrefix
@@ -732,10 +749,38 @@ BarWidget {
       font.pixelSize: button.fontSize
     }
 
+    BorderSurface {
+      visible: content.questionBadge
+      anchors.verticalCenter: parent.verticalCenter
+      implicitWidth: Math.max(questionBadgeLabel.implicitWidth + Style.space(8), implicitHeight)
+      implicitHeight: Math.max(questionBadgeLabel.implicitHeight + Style.space(2), Style.space(16))
+      radius: height / 2
+      color: root.panelItem
+        ? Qt.rgba(root.panelItem.themeYellow.r, root.panelItem.themeYellow.g, root.panelItem.themeYellow.b, 0.22)
+        : Qt.rgba(button.foreground.r, button.foreground.g, button.foreground.b, 0.14)
+      borderSpec: Border.flat(
+        root.panelItem
+          ? Qt.rgba(root.panelItem.themeYellow.r, root.panelItem.themeYellow.g, root.panelItem.themeYellow.b, 0.75)
+          : Qt.rgba(button.foreground.r, button.foreground.g, button.foreground.b, 0.45),
+        1
+      )
+
+      Text {
+        id: questionBadgeLabel
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: content.questionText
+        color: root.panelItem ? root.panelItem.themeYellow : button.foreground
+        font.family: button.fontFamily
+        font.pixelSize: Math.max(10, button.fontSize - 1)
+        font.bold: true
+      }
+    }
+
     Row {
       anchors.verticalCenter: parent.verticalCenter
       spacing: 0
-      visible: content.hasSegments
+      visible: !content.questionBadge && content.hasSegments
 
       Repeater {
         model: content.segments
@@ -752,7 +797,7 @@ BarWidget {
     }
 
     Text {
-      visible: !content.hasSegments && content.label !== ""
+      visible: !content.questionBadge && !content.hasSegments && content.label !== ""
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
       text: content.label
