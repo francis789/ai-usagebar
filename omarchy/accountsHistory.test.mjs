@@ -456,6 +456,45 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(sNoResets.countdownText, '');
 }
 
+// dailyResetCountdown and weeklyResetCountdown format independent reset badges cleanly.
+{
+  const now = Date.parse('2026-12-25T18:54:00Z');
+  const futureRec = {
+    session_reset: '2026-12-25T21:29:56+00:00',
+    weekly_reset: '2026-12-27T11:35:01+00:00',
+    resetLocal: false,
+  };
+  assert.deepEqual(plain(ctx.dailyResetCountdown(futureRec, now)), {
+    visible: true,
+    text: '2h',
+    resetAt: '2026-12-25T21:29:56+00:00',
+  });
+  assert.deepEqual(plain(ctx.weeklyResetCountdown(futureRec, now)), {
+    visible: true,
+    text: '1d 16h',
+    resetAt: '2026-12-27T11:35:01+00:00',
+  });
+
+  // Past session_reset hides daily badge; past weekly_reset keeps "agora".
+  const pastRec = {
+    session_reset: '2026-12-25T18:00:00+00:00',
+    weekly_reset: '2026-12-25T17:00:00+00:00',
+    resetLocal: false,
+  };
+  assert.equal(ctx.dailyResetCountdown(pastRec, now).visible, false);
+  assert.deepEqual(plain(ctx.weeklyResetCountdown(pastRec, now)), {
+    visible: true,
+    text: 'agora',
+    resetAt: '2026-12-25T17:00:00+00:00',
+  });
+
+  // resetLocal or missing reset hides both badges.
+  assert.equal(ctx.dailyResetCountdown({ session_reset: '2026-12-25T21:00:00Z', resetLocal: true }, now).visible, false);
+  assert.equal(ctx.weeklyResetCountdown({ weekly_reset: '2026-12-27T11:00:00Z', resetLocal: true }, now).visible, false);
+  assert.equal(ctx.dailyResetCountdown({ session_reset: null, resetLocal: false }, now).visible, false);
+  assert.equal(ctx.weeklyResetCountdown({ weekly_reset: null, resetLocal: false }, now).visible, false);
+}
+
 // orderedAccounts applies the 3-tier rule after the active account:
 // 1. weekly reset earlier than any future daily reset (or already due)
 // 2. projected sum after daily reset (100% + weekly) > threshold, ordered by earliest daily reset then largest sum

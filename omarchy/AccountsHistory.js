@@ -92,6 +92,40 @@ function accountCheckStatus(record, threshold, nowMs) {
   }
 }
 
+function dailyResetCountdown(record, nowMs) {
+  var now = Number(nowMs)
+  if (!isFinite(now)) now = Date.now()
+  if (!record || typeof record !== "object" || record.resetLocal === true) {
+    return { visible: false, text: "", resetAt: null }
+  }
+  var sessionResetMs = parseResetMs(record.session_reset)
+  if (!isFinite(sessionResetMs) || sessionResetMs <= now) {
+    return { visible: false, text: "", resetAt: null }
+  }
+  return {
+    visible: true,
+    text: formatCountdown(sessionResetMs - now),
+    resetAt: record.session_reset || null
+  }
+}
+
+function weeklyResetCountdown(record, nowMs) {
+  var now = Number(nowMs)
+  if (!isFinite(now)) now = Date.now()
+  if (!record || typeof record !== "object" || record.resetLocal === true) {
+    return { visible: false, text: "", resetAt: null }
+  }
+  var weeklyResetMs = parseResetMs(record.weekly_reset)
+  if (!isFinite(weeklyResetMs)) {
+    return { visible: false, text: "", resetAt: null }
+  }
+  return {
+    visible: true,
+    text: formatCountdown(weeklyResetMs - now),
+    resetAt: record.weekly_reset || null
+  }
+}
+
 function clampPercent(value) {
   var num = Number(value)
   if (!isFinite(num)) return 0

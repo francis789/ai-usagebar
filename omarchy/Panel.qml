@@ -2327,12 +2327,20 @@ Panel {
                   readonly property var typeInfo: modelData.accountTypeInfo || AccountsHistory.accountTypeInfo(modelData)
                   readonly property color badgeColor: root.accountTypeBadgeColor(typeInfo)
                   readonly property var checkStatus: AccountsHistory.accountCheckStatus(modelData, root.antigravityCheckThreshold, root.nowMs)
+                  readonly property var dailyReset: AccountsHistory.dailyResetCountdown(modelData, root.nowMs)
+                  readonly property var weeklyReset: AccountsHistory.weeklyResetCountdown(modelData, root.nowMs)
+                  readonly property string weeklyBadgeText: checkStatus.checked
+                    ? "󰄬 OK"
+                    : (checkStatus.targetKind === "weekly"
+                      ? checkStatus.countdownText
+                      : (weeklyReset.visible ? weeklyReset.text : ""))
+                  readonly property bool showWeeklyBadge: checkStatus.checked || weeklyBadgeText !== ""
                   readonly property string checkTooltip: checkStatus.checked
                     ? ("Verificado — soma " + checkStatus.combined + "% > " + checkStatus.threshold + "% e reset diário atingido")
                     : ("Soma " + checkStatus.combined + "% (limite > " + checkStatus.threshold + "%)"
-                      + (checkStatus.countdownText !== ""
-                        ? (" · reset " + (checkStatus.targetKind === "session" ? "diário" : "semanal")
-                          + (checkStatus.countdownText === "agora" ? " pendente" : " em " + checkStatus.countdownText))
+                      + (dailyReset.visible ? (" · reset diário em " + dailyReset.text) : "")
+                      + (weeklyReset.visible
+                        ? (" · reset semanal" + (weeklyReset.text === "agora" ? " pendente" : " em " + weeklyReset.text))
                         : ""))
                   readonly property string tooltipText: AccountsHistory.displayLabel(modelData)
                     + " [" + typeInfo.label + "]"
@@ -2364,7 +2372,8 @@ Panel {
                     + " " + typeInfo.label
                     + " diário " + modelData.sessionAvailable + "%"
                     + " semanal " + modelData.weeklyAvailable + "%"
-                    + (checkStatus.checked ? " verificado" : (checkStatus.countdownText !== "" ? " reset em " + checkStatus.countdownText : ""))
+                    + (dailyReset.visible ? " reset diário em " + dailyReset.text : "")
+                    + (checkStatus.checked ? " verificado" : (weeklyBadgeText !== "" ? " reset semanal em " + weeklyBadgeText : ""))
 
                   Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
@@ -2478,7 +2487,28 @@ Panel {
                         }
 
                         BorderSurface {
-                          visible: accountTabBtn.checkStatus.checked || accountTabBtn.checkStatus.countdownText !== ""
+                          id: accountDailyResetBadge
+                          visible: accountTabBtn.dailyReset.visible
+                          anchors.verticalCenter: parent.verticalCenter
+                          implicitWidth: accountDailyResetText.implicitWidth + Style.space(8)
+                          implicitHeight: accountDailyResetText.implicitHeight + Style.space(3)
+                          radius: Style.space(4)
+                          color: root.alpha(root.foreground, 0.07)
+                          borderSpec: Border.flat(root.alpha(root.foreground, 0.22), 1)
+
+                          Text {
+                            id: accountDailyResetText
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: "󰔟 " + accountTabBtn.dailyReset.text
+                            color: root.dim
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(9, Style.font.caption - 1)
+                          }
+                        }
+
+                        BorderSurface {
+                          visible: accountTabBtn.showWeeklyBadge
                           anchors.verticalCenter: parent.verticalCenter
                           implicitWidth: accountCheckBadgeText.implicitWidth + Style.space(8)
                           implicitHeight: accountCheckBadgeText.implicitHeight + Style.space(3)
@@ -2499,7 +2529,7 @@ Panel {
                             textFormat: Text.PlainText
                             text: accountTabBtn.checkStatus.checked
                               ? "󰄬 OK"
-                              : accountTabBtn.checkStatus.countdownText
+                              : ("󰃭 " + accountTabBtn.weeklyBadgeText)
                             color: accountTabBtn.checkStatus.checked ? root.themeGreen : root.dim
                             font.family: root.fontFamily
                             font.pixelSize: Math.max(9, Style.font.caption - 1)
