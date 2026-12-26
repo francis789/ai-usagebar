@@ -346,13 +346,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(ctx.normalizeCheckThreshold('100'), 100);
 }
 
-// formatCountdown formats days+hours, hours, minutes, and due resets.
+// formatCountdown formats days+hours, hours+minutes, minutes, and due resets.
 {
   assert.equal(ctx.formatCountdown(0), 'agora');
   assert.equal(ctx.formatCountdown(-60000), 'agora');
   assert.equal(ctx.formatCountdown(30 * 60000), '30m');
   assert.equal(ctx.formatCountdown(1000), '1m');
-  assert.equal(ctx.formatCountdown(6 * 3600000 + 15 * 60000), '6h');
+  assert.equal(ctx.formatCountdown(6 * 3600000 + 15 * 60000), '6h 15m');
+  assert.equal(ctx.formatCountdown(22 * 3600000 + 54 * 60000), '22h 54m');
   assert.equal(ctx.formatCountdown(4 * 86400000 + 35 * 60000), '4d 0h');
   assert.equal(ctx.formatCountdown(5 * 86400000 + 2 * 3600000), '5d 2h');
 }
@@ -373,7 +374,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(sExact.checked, false);
   assert.equal(sExact.combined, 101);
   assert.equal(sExact.targetKind, 'weekly');
-  assert.equal(sExact.countdownText, '6h');
+  assert.equal(sExact.countdownText, '6h 0m');
 
   // Lowering threshold to 100 makes 101% checked (since session reset passed).
   const sLower = plain(ctx.accountCheckStatus(exact101, 100, now));
@@ -393,7 +394,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
   assert.equal(sPending.combined, 107);
   assert.equal(sPending.sessionResetReached, false);
   assert.equal(sPending.targetKind, 'session');
-  assert.equal(sPending.countdownText, '4h');
+  assert.equal(sPending.countdownText, '4h 54m');
 
   // Once session reset time is reached, it becomes checked.
   const afterSessionReset = Date.parse('2026-12-23T15:54:01Z');
@@ -579,6 +580,119 @@ const plain = value => JSON.parse(JSON.stringify(value));
     'tier3-sooner',
     'tier3-later',
   ]);
+}
+
+// sectionsMatchRecord catches stale/mismatched entrySections from another account and matches synchronized ones.
+{
+  const recA = {
+    session_pct: 100,
+    session_reset: '2026-12-26T15:49:29+00:00',
+    weekly_pct: 92,
+    weekly_reset: '2026-12-28T11:55:16+00:00',
+    tp_session_pct: 0,
+    tp_session_reset: null,
+    tp_weekly_pct: 0,
+    tp_weekly_reset: null,
+  };
+  const recB = {
+    session_pct: 13,
+    session_reset: '2026-12-26T17:33:32+00:00',
+    weekly_pct: 55,
+    weekly_reset: '2026-12-30T12:27:23+00:00',
+    tp_session_pct: 0,
+    tp_session_reset: null,
+    tp_weekly_pct: 0,
+    tp_weekly_reset: null,
+  };
+  const sectionsA = [
+    { type: 'text', label: 'Session', value: '' },
+    { type: 'metric', label: 'Gemini', percent: 100, reset_at: '2026-12-26T15:49:29Z', window_secs: 18000 },
+    { type: 'text', label: 'Weekly', value: '' },
+    { type: 'metric', label: 'Gemini', percent: 92, reset_at: '2026-12-28T11:55:16Z', window_secs: 604800 },
+  ];
+  assert.equal(ctx.sectionsMatchRecord(sectionsA, recA), true);
+  assert.equal(ctx.sectionsMatchRecord(sectionsA, recB), false);
+
+  // Even same percentages with different reset_at timestamps must not match.
+  const recADiffReset = { ...recA, session_reset: '2026-12-26T17:33:32+00:00' };
+  assert.equal(ctx.sectionsMatchRecord(sectionsA, recADiffReset), false);
+}
+
+// Placeholder account IDs (acct:unknown), epoch-0 resets, partial/null windows, and remote Cloud Code fallback are guarded.
+{
+  const initial = {
+    version: 1,
+    activeId: 'acct:real',
+    accounts: {
+      'acct:real': {
+        id: 'acct:real',
+        aliases: ['acct:unknown', 'acct:alias1'],
+        label: 'Real',
+        source: 'agy',
+        session_pct: 40,
+        session_reset: '2026-12-26T17:33:32+00:00',
+        weekly_pct: 55,
+        weekly_reset: '2026-12-30T12:27:23+00:00',
+        resetLocal: false,
+      },
+    },
+  };
+
+  // acct:unknown is stripped from aliases and never matches an existing account.
+  const unknownMerge = ctx.mergeActiveSnapshot(
+    initial,
+    JSON.stringify({
+      account: 'acct:unknown',
+      source: 'local',
+      session_pct: 90,
+      session_reset: '2026-12-26T20:00:00+00:00',
+      weekly_pct: 80,
+      weekly_reset: '2026-12-31T10:00:00+00:00',
+    }),
+    '2026-12-26T12:40:00.000Z',
+  );
+  assert.equal(unknownMerge.identified, false);
+  assert.deepEqual(plain(unknownMerge.state.accounts['acct:real'].aliases), ['acct:alias1']);
+  assert.equal(unknownMerge.state.accounts['acct:real'].session_reset, '2026-12-26T17:33:32+00:00');
+
+  // Epoch-0 reset timestamps are treated as unreported (null), not due ("agora").
+  assert.equal(ctx.parseResetMs('1970-01-01T00:00:00Z'), Number.POSITIVE_INFINITY);
+  assert.equal(ctx.weeklyResetCountdown({ weekly_reset: '1970-01-01T00:00:00Z', resetLocal: false }, Date.parse('2026-12-26T12:00:00Z')).visible, false);
+
+  // Partial snapshot with session_pct: null preserves previous session window instead of wiping it to 0/null.
+  const partialMerge = ctx.mergeActiveSnapshot(
+    initial,
+    JSON.stringify({
+      account: 'acct:real',
+      source: 'agy',
+      session_pct: null,
+      session_reset: null,
+      weekly_pct: 60,
+      weekly_reset: '2026-12-30T12:27:23+00:00',
+    }),
+    '2026-12-26T12:45:00.000Z',
+  );
+  assert.equal(partialMerge.identified, true);
+  assert.equal(partialMerge.state.accounts['acct:real'].session_pct, 40);
+  assert.equal(partialMerge.state.accounts['acct:real'].session_reset, '2026-12-26T17:33:32+00:00');
+  assert.equal(partialMerge.state.accounts['acct:real'].weekly_pct, 60);
+
+  // A transient Cloud Code "remote" fallback reading must not clobber an agy record's reset times.
+  const remoteFallback = ctx.mergeActiveSnapshot(
+    initial,
+    JSON.stringify({
+      account: 'acct:real',
+      source: 'remote',
+      session_pct: 0,
+      session_reset: '2026-12-26T22:00:00+00:00',
+      weekly_pct: 0,
+      weekly_reset: '2027-01-02T00:00:00+00:00',
+    }),
+    '2026-12-26T12:50:00.000Z',
+  );
+  assert.equal(remoteFallback.identified, true);
+  assert.equal(remoteFallback.state.accounts['acct:real'].session_reset, '2026-12-26T17:33:32+00:00');
+  assert.equal(remoteFallback.state.accounts['acct:real'].weekly_reset, '2026-12-30T12:27:23+00:00');
 }
 
 console.log('AccountsHistory tests passed');

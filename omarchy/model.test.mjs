@@ -197,6 +197,8 @@ assert.match(i18n.formatReset(resetAt, nowMs, 'ko', '2%'), /^4시간 0분 후 2%
 assert.match(i18n.formatReset(resetAt, nowMs, 'es', '2%'), /^Regenera 2% en /);
 assert.equal(model.formatReset(resetAt, nowMs, '2%'), 'Regenerates 2% in 4h 0m · 12:00');
 assert.equal(model.formatReset(resetAt, nowMs), 'Resets in 4h 0m · 12:00');
+assert.equal(i18n.formatReset('1970-01-01T00:00:00Z', nowMs, 'pt-BR'), '');
+assert.equal(model.formatReset('1970-01-01T00:00:00Z', nowMs), '');
 
 // Decimal-precise percentages print with at most one decimal; the rounded
 // integer remains the fallback for older reports.

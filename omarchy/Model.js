@@ -1750,7 +1750,7 @@ function isSameLocalDay(a, b) {
 function formatReset(resetAt, nowMs, regen) {
   if (!resetAt) return ""
   var resetMs = new Date(String(resetAt)).getTime()
-  if (!isFinite(resetMs)) return ""
+  if (!isFinite(resetMs) || resetMs <= 0) return ""
   var remaining = resetMs - Number(nowMs)
   if (remaining <= 0) return "Reset due"
   // Show the real local clock time the window reopens, so the absolute

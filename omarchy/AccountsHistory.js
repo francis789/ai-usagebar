@@ -23,7 +23,7 @@ function formatCountdown(remainingMs) {
   var hours = totalHours % 24
   var minutes = totalMinutes % 60
   if (days > 0) return days + "d " + hours + "h"
-  if (totalHours > 0) return totalHours + "h"
+  if (totalHours > 0) return totalHours + "h " + minutes + "m"
   return Math.max(1, minutes) + "m"
 }
 
@@ -159,6 +159,19 @@ function emptyState() {
   }
 }
 
+function normalizeResetValue(value) {
+  if (!value || typeof value !== "string") return null
+  var text = value.trim()
+  if (text === "") return null
+  var ms = Date.parse(text)
+  return isFinite(ms) && ms > 0 ? text : null
+}
+
+function isPlaceholderAccountId(id) {
+  var text = String(id || "").trim().toLowerCase()
+  return text === "" || text === "acct:unknown" || text === "unknown"
+}
+
 function cloneRecord(v, fallbackId) {
   if (!v || typeof v !== "object") return null
   var canonicalId = typeof v.id === "string" && v.id !== "" ? v.id : String(fallbackId || "")
@@ -168,14 +181,15 @@ function cloneRecord(v, fallbackId) {
     label: typeof v.label === "string" ? v.label : "",
     plan: typeof v.plan === "string" ? v.plan : "Antigravity",
     accountType: typeof v.accountType === "string" ? v.accountType : "",
+    source: typeof v.source === "string" ? v.source : "",
     session_pct: clampPercent(v.session_pct),
-    session_reset: v.session_reset || null,
+    session_reset: normalizeResetValue(v.session_reset),
     weekly_pct: clampPercent(v.weekly_pct),
-    weekly_reset: v.weekly_reset || null,
+    weekly_reset: normalizeResetValue(v.weekly_reset),
     tp_session_pct: clampPercent(v.tp_session_pct),
-    tp_session_reset: v.tp_session_reset || null,
+    tp_session_reset: normalizeResetValue(v.tp_session_reset),
     tp_weekly_pct: clampPercent(v.tp_weekly_pct),
-    tp_weekly_reset: v.tp_weekly_reset || null,
+    tp_weekly_reset: normalizeResetValue(v.tp_weekly_reset),
     resetLocal: v.resetLocal === true,
     updatedAt: typeof v.updatedAt === "string" ? v.updatedAt : ""
   }
@@ -343,7 +357,7 @@ function normalizeAliases(rawAliases, canonicalId) {
   for (var i = 0; i < rawAliases.length && out.length < MAX_ALIASES; i++) {
     if (typeof rawAliases[i] !== "string") continue
     var alias = rawAliases[i].trim()
-    if (alias === "" || seen[alias]) continue
+    if (isPlaceholderAccountId(alias) || seen[alias]) continue
     seen[alias] = true
     out.push(alias)
   }
@@ -352,7 +366,7 @@ function normalizeAliases(rawAliases, canonicalId) {
 
 function findAccountIdByAlias(accounts, rawId) {
   var id = String(rawId || "").trim()
-  if (id === "" || !accounts || typeof accounts !== "object") return ""
+  if (isPlaceholderAccountId(id) || !accounts || typeof accounts !== "object") return ""
   if (accounts[id]) return id
   var keys = Object.keys(accounts)
   for (var i = 0; i < keys.length; i++) {
@@ -367,6 +381,7 @@ function findAccountIdByAlias(accounts, rawId) {
 
 function findUniqueAccountIdByWeeklyReset(accounts, cache, rejectedAccountIds) {
   if (!accounts || typeof accounts !== "object" || !cache || typeof cache !== "object") return ""
+  if (typeof cache.source === "string" && cache.source.trim().toLowerCase() === "remote") return ""
   var cacheWeeklyPct = clampPercent(cache.weekly_pct)
   if (cacheWeeklyPct <= 0) return ""
   var cacheResetMs = parseResetMs(cache.weekly_reset)
@@ -398,6 +413,11 @@ function cloneAccounts(map) {
   return out
 }
 
+function hasNumericMetric(value) {
+  if (value === null || value === undefined || value === "") return false
+  return isFinite(Number(value))
+}
+
 function parseCacheSnapshot(cacheRawText) {
   if (!cacheRawText || typeof cacheRawText !== "string") {
     return { valid: false, cacheId: "", snapshot: null }
@@ -411,37 +431,46 @@ function parseCacheSnapshot(cacheRawText) {
   if (!cache || typeof cache !== "object") {
     return { valid: false, cacheId: "", snapshot: null }
   }
-  var hasMetrics = cache.session_pct !== undefined
-    || cache.weekly_pct !== undefined
-    || cache.tp_session_pct !== undefined
-    || cache.tp_weekly_pct !== undefined
+  var hasMetrics = hasNumericMetric(cache.session_pct)
+    || hasNumericMetric(cache.weekly_pct)
+    || hasNumericMetric(cache.tp_session_pct)
+    || hasNumericMetric(cache.tp_weekly_pct)
   if (!hasMetrics) {
     return { valid: false, cacheId: "", snapshot: null }
   }
-  var cacheId = typeof cache.account === "string" ? cache.account.trim() : ""
+  var rawAccount = typeof cache.account === "string" ? cache.account.trim() : ""
+  var cacheId = isPlaceholderAccountId(rawAccount) ? "" : rawAccount
   return { valid: true, cacheId: cacheId, snapshot: cache }
 }
 
 function applySnapshotToRecord(prev, canonicalId, cacheId, cache, nowIso) {
   var baseId = prev && prev.id ? prev.id : canonicalId
   var prevAliases = prev ? normalizeAliases(prev.aliases, baseId) : []
-  var nextAliases = (cacheId !== "" && cacheId !== baseId)
+  var nextAliases = (!isPlaceholderAccountId(cacheId) && cacheId !== baseId)
     ? normalizeAliases(prevAliases.concat([cacheId]), baseId)
     : prevAliases
+  var hasSession = hasNumericMetric(cache.session_pct)
+  var hasWeekly = hasNumericMetric(cache.weekly_pct)
+  var hasTpSession = hasNumericMetric(cache.tp_session_pct)
+  var hasTpWeekly = hasNumericMetric(cache.tp_weekly_pct)
+  var nextSource = typeof cache.source === "string" && cache.source.trim() !== ""
+    ? cache.source.trim()
+    : (prev && typeof prev.source === "string" ? prev.source : "")
   return {
     id: baseId,
     aliases: nextAliases,
     label: prev ? prev.label : "",
     plan: typeof cache.plan === "string" && cache.plan !== "" ? cache.plan : (prev ? prev.plan : "Antigravity"),
     accountType: prev && typeof prev.accountType === "string" ? prev.accountType : "",
-    session_pct: clampPercent(cache.session_pct),
-    session_reset: cache.session_reset || null,
-    weekly_pct: clampPercent(cache.weekly_pct),
-    weekly_reset: cache.weekly_reset || null,
-    tp_session_pct: clampPercent(cache.tp_session_pct),
-    tp_session_reset: cache.tp_session_reset || null,
-    tp_weekly_pct: clampPercent(cache.tp_weekly_pct),
-    tp_weekly_reset: cache.tp_weekly_reset || null,
+    source: nextSource,
+    session_pct: hasSession ? clampPercent(cache.session_pct) : (prev ? clampPercent(prev.session_pct) : 0),
+    session_reset: hasSession ? normalizeResetValue(cache.session_reset) : (prev ? normalizeResetValue(prev.session_reset) : null),
+    weekly_pct: hasWeekly ? clampPercent(cache.weekly_pct) : (prev ? clampPercent(prev.weekly_pct) : 0),
+    weekly_reset: hasWeekly ? normalizeResetValue(cache.weekly_reset) : (prev ? normalizeResetValue(prev.weekly_reset) : null),
+    tp_session_pct: hasTpSession ? clampPercent(cache.tp_session_pct) : (prev ? clampPercent(prev.tp_session_pct) : 0),
+    tp_session_reset: hasTpSession ? normalizeResetValue(cache.tp_session_reset) : (prev ? normalizeResetValue(prev.tp_session_reset) : null),
+    tp_weekly_pct: hasTpWeekly ? clampPercent(cache.tp_weekly_pct) : (prev ? clampPercent(prev.tp_weekly_pct) : 0),
+    tp_weekly_reset: hasTpWeekly ? normalizeResetValue(cache.tp_weekly_reset) : (prev ? normalizeResetValue(prev.tp_weekly_reset) : null),
     resetLocal: false,
     updatedAt: typeof nowIso === "string" ? nowIso : (prev ? prev.updatedAt : "")
   }
@@ -573,11 +602,20 @@ function mergeActiveSnapshot(state, cacheRawText, nowIso) {
     }
   }
 
-  var next = applySnapshotToRecord(prev, matchedId, cacheId, cache, nowIso)
+  var incomingSource = typeof cache.source === "string" ? cache.source.trim().toLowerCase() : ""
+  var prevSource = prev && typeof prev.source === "string" ? prev.source.trim().toLowerCase() : ""
+  var preserveLocalFromRemote = prev && incomingSource === "remote" && (prevSource === "agy" || prevSource === "local")
+  var next = preserveLocalFromRemote
+    ? cloneRecord(prev, matchedId)
+    : applySnapshotToRecord(prev, matchedId, cacheId, cache, nowIso)
+  if (preserveLocalFromRemote && !isPlaceholderAccountId(cacheId) && cacheId !== next.id) {
+    next.aliases = normalizeAliases(next.aliases.concat([cacheId]), next.id)
+  }
   var changed = current.activeId !== matchedId
     || !prev
     || matchedByReset
     || prev.aliases.length !== next.aliases.length
+    || prev.source !== next.source
     || prev.session_pct !== next.session_pct
     || prev.session_reset !== next.session_reset
     || prev.weekly_pct !== next.weekly_pct
@@ -815,7 +853,94 @@ function resetAccountLimits(state, accountId, nowIso) {
 function parseResetMs(value) {
   if (!value || typeof value !== "string") return Number.POSITIVE_INFINITY
   var ms = Date.parse(value)
-  return isFinite(ms) ? ms : Number.POSITIVE_INFINITY
+  return isFinite(ms) && ms > 0 ? ms : Number.POSITIVE_INFINITY
+}
+
+function resetTimesEqual(a, b) {
+  var ma = parseResetMs(a)
+  var mb = parseResetMs(b)
+  if (!isFinite(ma) && !isFinite(mb)) return true
+  if (!isFinite(ma) || !isFinite(mb)) return false
+  return ma === mb
+}
+
+function extractEntryMetrics(sections) {
+  var out = {
+    hasSession: false,
+    session_pct: 0,
+    session_reset: null,
+    hasWeekly: false,
+    weekly_pct: 0,
+    weekly_reset: null,
+    hasTpSession: false,
+    tp_session_pct: 0,
+    tp_session_reset: null,
+    hasTpWeekly: false,
+    tp_weekly_pct: 0,
+    tp_weekly_reset: null
+  }
+  if (!Array.isArray(sections)) return out
+  var heading = ""
+  for (var i = 0; i < sections.length; i++) {
+    var row = sections[i]
+    if (!row || typeof row !== "object") continue
+    if (row.type === "text" && (!row.value || String(row.value).trim() === "")) {
+      heading = String(row.label || "").trim().toLowerCase()
+      continue
+    }
+    if (row.type !== "metric") continue
+    var label = String(row.label || "").trim()
+    var secs = Math.floor(Number(row.window_secs))
+    var isWeekly = secs === WEEKLY_WINDOW_SECS || heading === "weekly"
+    var isSession = secs === SESSION_WINDOW_SECS || heading === "session"
+    if (label === "Gemini") {
+      if (isSession && !out.hasSession) {
+        out.hasSession = true
+        out.session_pct = clampPercent(row.percent)
+        out.session_reset = normalizeResetValue(row.reset_at)
+      } else if (isWeekly && !out.hasWeekly) {
+        out.hasWeekly = true
+        out.weekly_pct = clampPercent(row.percent)
+        out.weekly_reset = normalizeResetValue(row.reset_at)
+      }
+    } else if (label === "Third-party models" || label === "Claude & GPT OSS") {
+      if (isSession && !out.hasTpSession) {
+        out.hasTpSession = true
+        out.tp_session_pct = clampPercent(row.percent)
+        out.tp_session_reset = normalizeResetValue(row.reset_at)
+      } else if (isWeekly && !out.hasTpWeekly) {
+        out.hasTpWeekly = true
+        out.tp_weekly_pct = clampPercent(row.percent)
+        out.tp_weekly_reset = normalizeResetValue(row.reset_at)
+      }
+    }
+  }
+  return out
+}
+
+function sectionsMatchRecord(sections, record) {
+  if (!record || typeof record !== "object") return false
+  var extracted = extractEntryMetrics(sections)
+  if (!extracted.hasSession && !extracted.hasWeekly && !extracted.hasTpSession && !extracted.hasTpWeekly) {
+    return false
+  }
+  if (extracted.hasSession) {
+    if (extracted.session_pct !== clampPercent(record.session_pct)) return false
+    if (!resetTimesEqual(extracted.session_reset, record.session_reset)) return false
+  }
+  if (extracted.hasWeekly) {
+    if (extracted.weekly_pct !== clampPercent(record.weekly_pct)) return false
+    if (!resetTimesEqual(extracted.weekly_reset, record.weekly_reset)) return false
+  }
+  if (extracted.hasTpSession) {
+    if (extracted.tp_session_pct !== clampPercent(record.tp_session_pct)) return false
+    if (!resetTimesEqual(extracted.tp_session_reset, record.tp_session_reset)) return false
+  }
+  if (extracted.hasTpWeekly) {
+    if (extracted.tp_weekly_pct !== clampPercent(record.tp_weekly_pct)) return false
+    if (!resetTimesEqual(extracted.tp_weekly_reset, record.tp_weekly_reset)) return false
+  }
+  return true
 }
 
 function orderedAccounts(state, threshold, nowMs) {

@@ -1368,7 +1368,7 @@ function isSameLocalDay(a, b) {
 function formatReset(resetAt, nowMs, locale, regen) {
   if (!resetAt) return ""
   var resetMs = new Date(String(resetAt)).getTime()
-  if (!isFinite(resetMs)) return ""
+  if (!isFinite(resetMs) || resetMs <= 0) return ""
   var remaining = resetMs - Number(nowMs)
   if (remaining <= 0) return t(locale, "reset.due")
   var at = new Date(resetMs)

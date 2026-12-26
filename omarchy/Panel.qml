@@ -50,6 +50,7 @@ Panel {
   property int lastExitCode: 0
   property bool refreshQueued: false
   property double lastSuccessfulMs: 0
+  property double lastCacheSyncRefreshMs: 0
   property double nowMs: Date.now()
   property bool cursorActive: false
   property bool settingsOpen: false
@@ -254,6 +255,7 @@ Panel {
   readonly property bool presetDrifted: hasSavedPreset
     && !Model.barPresetMatches(root.settings, parsedPreset.values, effectiveSettingsSnapshot)
   property bool accountHistoryLoaded: false
+  property bool antigravityCachePendingReload: false
   property string pendingAntigravityCacheText: ""
   property string currentAntigravityCacheRaw: ""
   property var accountHistoryState: AccountsHistory.emptyState()
@@ -295,8 +297,12 @@ Panel {
     return tabs[0]
   }
   readonly property var displayedEntrySections: {
-    if (antigravityEntry && activeAccountTab && !activeAccountTab.isActive)
-      return AccountsHistory.buildSectionsForAccount(activeAccountTab, showAs, antigravityPoolFlags())
+    if (antigravityEntry && activeAccountTab) {
+      if (!activeAccountTab.isActive)
+        return AccountsHistory.buildSectionsForAccount(activeAccountTab, showAs, antigravityPoolFlags())
+      if (!AccountsHistory.sectionsMatchRecord(entrySections, activeAccountTab))
+        return AccountsHistory.buildSectionsForAccount(activeAccountTab, showAs, antigravityPoolFlags())
+    }
     return entrySections
   }
   readonly property var metricEntries: visibleEntries.map(function(item) {
@@ -388,15 +394,24 @@ Panel {
     antigravityHistoryFile.setText(AccountsHistory.serializeState(accountHistoryState))
   }
 
+  function reloadAntigravityCache() {
+    if (antigravityCacheFile.path === "") return
+    antigravityCachePendingReload = true
+    antigravityCacheFile.reload()
+  }
+
   function syncActiveAntigravityCache(rawText) {
+    antigravityCachePendingReload = false
     currentAntigravityCacheRaw = rawText || ""
     if (!rawText || rawText === "") return
     if (!accountHistoryLoaded) {
       pendingAntigravityCacheText = rawText
       return
     }
+    var now = Date.now()
+    nowMs = now
     var prevActive = accountHistoryState.activeId || ""
-    var result = AccountsHistory.mergeActiveSnapshot(accountHistoryState, rawText, new Date().toISOString())
+    var result = AccountsHistory.mergeActiveSnapshot(accountHistoryState, rawText, new Date(now).toISOString())
     if (result.changed) {
       accountHistoryState = result.state
       if (result.identified && (selectedAccountTabId === "" || selectedAccountTabId === prevActive))
@@ -407,9 +422,26 @@ Panel {
     } else if (result.identified && selectedAccountTabId === "" && accountHistoryState.activeId) {
       selectedAccountTabId = accountHistoryState.activeId
     }
+    if (result.snapshot && antigravityReportEntry && antigravityReportEntry.error === ""
+        && !AccountsHistory.sectionsMatchRecord(antigravityReportEntry.sections, result.snapshot)
+        && !usageProcess.running && now - lastCacheSyncRefreshMs >= 5000) {
+      lastCacheSyncRefreshMs = now
+      startRefresh()
+    }
     if (accountModalMode === "add" && !antigravitySessionUnidentified) {
       closeAccountModal()
+    } else if (accountModalMode === "link" && accountModalTargetId !== ""
+        && accountHistoryState.activeId === accountModalTargetId) {
+      closeAccountModal()
     }
+  }
+
+  function snapshotResetTag(resetAt) {
+    if (!resetAt) return ""
+    var formatted = I18n.formatReset(resetAt, root.nowMs, root.uiLocale, "")
+    if (!formatted) return ""
+    var sep = formatted.indexOf(" · ")
+    return sep >= 0 ? formatted.slice(sep + 3) : formatted
   }
 
   function snapshotSummaryText() {
@@ -417,17 +449,23 @@ Panel {
     var snap = currentAntigravitySnapshot.snapshot
     var flags = antigravityPoolFlags()
     var parts = []
+    function pushPart(label, pct, resetAt) {
+      var text = label + " " + AccountsHistory.metricValueText(pct, showAs)
+      var tag = snapshotResetTag(resetAt)
+      if (tag !== "") text += " (" + tag + ")"
+      parts.push(text)
+    }
     if (flags.gemini !== false) {
-      parts.push("Diário " + AccountsHistory.metricValueText(snap.session_pct, showAs))
-      parts.push("Semanal " + AccountsHistory.metricValueText(snap.weekly_pct, showAs))
+      pushPart("Diário", snap.session_pct, snap.session_reset)
+      pushPart("Semanal", snap.weekly_pct, snap.weekly_reset)
     }
     if (flags.third_party === true) {
-      parts.push("3rd Diário " + AccountsHistory.metricValueText(snap.tp_session_pct, showAs))
-      parts.push("3rd Semanal " + AccountsHistory.metricValueText(snap.tp_weekly_pct, showAs))
+      pushPart("3rd Diário", snap.tp_session_pct, snap.tp_session_reset)
+      pushPart("3rd Semanal", snap.tp_weekly_pct, snap.tp_weekly_reset)
     }
     if (parts.length === 0) {
-      parts.push("Diário " + AccountsHistory.metricValueText(snap.session_pct, showAs))
-      parts.push("Semanal " + AccountsHistory.metricValueText(snap.weekly_pct, showAs))
+      pushPart("Diário", snap.session_pct, snap.session_reset)
+      pushPart("Semanal", snap.weekly_pct, snap.weekly_reset)
     }
     return parts.join(" · ")
   }
@@ -451,6 +489,7 @@ Panel {
     accountModalTargetId = ""
     accountModalLabelDraft = ""
     accountModalMode = "add"
+    if (!usageProcess.running && Date.now() - lastSuccessfulMs >= 5000) startRefresh()
     Qt.callLater(function() {
       if (accountModalNameField && accountModalNameField.visible) accountModalNameField.forceActiveFocus()
     })
@@ -464,6 +503,7 @@ Panel {
     accountModalTargetId = targetId
     accountModalLabelDraft = ""
     accountModalMode = "link"
+    if (!usageProcess.running && Date.now() - lastSuccessfulMs >= 5000) startRefresh()
     Qt.callLater(function() { accountConfirmModal.forceActiveFocus() })
   }
 
@@ -488,10 +528,13 @@ Panel {
   }
 
   function confirmAccountModal() {
+    if ((usageProcess.running || antigravityCachePendingReload)
+        && (accountModalMode === "add" || accountModalMode === "link")) return
+    nowMs = Date.now()
     if (accountModalMode === "add") {
       if (!antigravityHasCache) { closeAccountModal(); return }
       var addRes = AccountsHistory.addNewAccountFromSnapshot(
-        accountHistoryState, currentAntigravityCacheRaw, new Date().toISOString(), accountModalLabelDraft)
+        accountHistoryState, currentAntigravityCacheRaw, new Date(nowMs).toISOString(), accountModalLabelDraft)
       if (addRes.changed) {
         accountHistoryState = addRes.state
         selectedAccountTabId = addRes.activeId || ""
@@ -503,7 +546,7 @@ Panel {
     if (accountModalMode === "link") {
       if (!antigravityHasCache || accountModalTargetId === "") { closeAccountModal(); return }
       var linkRes = AccountsHistory.linkCurrentSnapshotToAccount(
-        accountHistoryState, accountModalTargetId, currentAntigravityCacheRaw, new Date().toISOString())
+        accountHistoryState, accountModalTargetId, currentAntigravityCacheRaw, new Date(nowMs).toISOString())
       if (linkRes.changed) {
         accountHistoryState = linkRes.state
         selectedAccountTabId = linkRes.activeId || ""
@@ -646,8 +689,8 @@ Panel {
     watchChanges: true
     printErrors: false
     onLoaded: root.syncActiveAntigravityCache(text())
-    onFileChanged: reload()
-    onLoadFailed: {}
+    onFileChanged: root.reloadAntigravityCache()
+    onLoadFailed: root.antigravityCachePendingReload = false
   }
 
   FileView {
@@ -1060,7 +1103,9 @@ Panel {
       primaryProvider = parsed.primary
       entries = parsed.entries
       loadError = ""
-      lastSuccessfulMs = Date.now()
+      var refreshedAt = Date.now()
+      lastSuccessfulMs = refreshedAt
+      nowMs = refreshedAt
       syncSelection()
     } else {
       ranking = []
@@ -1070,7 +1115,7 @@ Panel {
         : (detail !== "" ? Model.errorMessage(detail) : parsed.error)
     }
     loading = false
-    if (antigravityCacheFile.path !== "") antigravityCacheFile.reload()
+    root.reloadAntigravityCache()
     if (refreshQueued) Qt.callLater(startRefresh)
   }
 
@@ -1494,7 +1539,8 @@ Panel {
       cursorActive = false
       nowMs = Date.now()
       if (panelFlick) panelFlick.contentY = 0
-      if (lastSuccessfulMs === 0 || nowMs - lastSuccessfulMs >= refreshIntervalSec * 1000)
+      root.reloadAntigravityCache()
+      if (!usageProcess.running && (lastSuccessfulMs === 0 || nowMs - lastSuccessfulMs >= 10000))
         startRefresh()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else {
@@ -1515,7 +1561,7 @@ Panel {
   }
 
   Timer {
-    interval: 30000
+    interval: 10000
     running: root.opened
     repeat: true
     onTriggered: root.nowMs = Date.now()
@@ -2335,12 +2381,17 @@ Panel {
                       ? checkStatus.countdownText
                       : (weeklyReset.visible ? weeklyReset.text : ""))
                   readonly property bool showWeeklyBadge: checkStatus.checked || weeklyBadgeText !== ""
+                  readonly property string dailyResetTag: dailyReset.visible ? root.snapshotResetTag(dailyReset.resetAt) : ""
+                  readonly property string weeklyResetTag: weeklyReset.visible && weeklyReset.text !== "agora" ? root.snapshotResetTag(weeklyReset.resetAt) : ""
                   readonly property string checkTooltip: checkStatus.checked
-                    ? ("Verificado — soma " + checkStatus.combined + "% > " + checkStatus.threshold + "% e reset diário atingido")
-                    : ("Soma " + checkStatus.combined + "% (limite > " + checkStatus.threshold + "%)"
-                      + (dailyReset.visible ? (" · reset diário em " + dailyReset.text) : "")
+                    ? ("Verificado — soma " + checkStatus.combined + "% > " + checkStatus.threshold + "% e reset diário atingido"
                       + (weeklyReset.visible
-                        ? (" · reset semanal" + (weeklyReset.text === "agora" ? " pendente" : " em " + weeklyReset.text))
+                        ? (" · reset semanal" + (weeklyReset.text === "agora" ? " pendente" : " em " + weeklyReset.text + (weeklyResetTag !== "" ? " (" + weeklyResetTag + ")" : "")))
+                        : ""))
+                    : ("Soma " + checkStatus.combined + "% (limite > " + checkStatus.threshold + "%)"
+                      + (dailyReset.visible ? (" · reset diário em " + dailyReset.text + (dailyResetTag !== "" ? " (" + dailyResetTag + ")" : "")) : "")
+                      + (weeklyReset.visible
+                        ? (" · reset semanal" + (weeklyReset.text === "agora" ? " pendente" : " em " + weeklyReset.text + (weeklyResetTag !== "" ? " (" + weeklyResetTag + ")" : "")))
                         : ""))
                   readonly property string tooltipText: AccountsHistory.displayLabel(modelData)
                     + " [" + typeInfo.label + "]"
@@ -2974,9 +3025,12 @@ Panel {
 
             Button {
               height: Style.spacing.controlHeight
-              text: root.accountModalMode === "link"
-                ? "Confirmar vinculação"
-                : (root.accountModalMode === "unlink" ? "Desvincular" : "Confirmar")
+              enabled: root.accountModalMode === "unlink" || (!usageProcess.running && !root.antigravityCachePendingReload)
+              text: (root.accountModalMode !== "unlink" && (usageProcess.running || root.antigravityCachePendingReload))
+                ? "Atualizando…"
+                : (root.accountModalMode === "link"
+                  ? "Confirmar vinculação"
+                  : (root.accountModalMode === "unlink" ? "Desvincular" : "Confirmar"))
               bordered: true
               selected: true
               foreground: root.accountModalMode === "unlink" ? root.urgent : root.foreground
